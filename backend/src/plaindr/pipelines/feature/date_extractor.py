@@ -5,16 +5,17 @@ may strip date text along with surrounding noise.
 """
 
 import re
-from datetime import date
+from datetime import date, datetime
 
 from dateutil import parser as dateutil_parser
 
 # Keywords that precede a date on policy pages
 _DATE_KEYWORDS = [
     "last updated",
+    "last update",
     "last modified",
     "effective date",
-    "effective as of",
+    "effective",
     "updated on",
     "date of last revision",
     "last revised",
@@ -23,12 +24,26 @@ _DATE_KEYWORDS = [
     "published on",
 ]
 
-# Build a single regex: keyword followed by optional colon/dash,
-# then capture the date string (greedy up to newline or period).
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+_YEAR = r"(?:19|20)\d{2}(?!\d)"
+_GAP = r"[\s,.]+"
+_DATE = "|".join(
+    [
+        rf"{_YEAR}[-/.]\d{{1,2}}[-/.]\d{{1,2}}(?!\d)",  # 2026-12-11
+        rf"\d{{1,2}}[-/.]\d{{1,2}}[-/.]{_YEAR}",  # 12/11/2026
+        rf"{_MONTH}{_GAP}(?:{_DAY}{_GAP})?{_YEAR}",  # December 11, 2026
+        rf"{_DAY}{_GAP}(?:of\s+)?{_MONTH}{_GAP}{_YEAR}",  # 11 December 2026
+    ]
+)
+
+# A keyword with the date right after it; only punctuation, Markdown and "on",
+# "as of" or "from" may stand between. Ordinary sentences use these words too:
+# "may differ based on ...", "posted on our website ...".
 _KEYWORD_PATTERN = re.compile(
-    r"(?:"
-    + "|".join(re.escape(kw) for kw in _DATE_KEYWORDS)
-    + r")\s*[:\-–—]?\s*(.+?)(?:\n|\.(?:\s|$)|$)",
+    r"(?<![a-z])(?:"
+    + "|".join(re.escape(kw).replace(r"\ ", r"\s+") for kw in _DATE_KEYWORDS)
+    + rf")[\W_]{{0,12}}(?:(?:on|as\s+of|from)\b[\W_]{{0,6}})?({_DATE})",
     re.IGNORECASE,
 )
 
@@ -36,31 +51,20 @@ _KEYWORD_PATTERN = re.compile(
 def extract_effective_date(raw_markdown: str) -> date | None:
     """Extract the effective/update date from raw Markdown.
 
-    Strategy: scan for keyword patterns, then parse the captured
-    date string with dateutil for broad format support.
+    The first keyword with a real date right after it counts.
+    A month without a day means its first.
     """
-    match = _find_date_match(raw_markdown)
-    if match is None:
-        return None
-    return _parse_date_string(match)
-
-
-def _find_date_match(text: str) -> str | None:
-    """Find the first keyword-adjacent date string in the text."""
-    match = _KEYWORD_PATTERN.search(text)
-    if match is None:
-        return None
-    return match.group(1).strip()
+    for match in _KEYWORD_PATTERN.finditer(raw_markdown):
+        if found := _parse_date_string(match.group(1)):
+            return found
+    return None
 
 
 def _parse_date_string(date_string: str) -> date | None:
-    """Parse a date string into a date object.
-
-    Handles ISO, US, written, abbreviated, and month-year formats
-    via dateutil's fuzzy parser.
-    """
+    """Parse a date string in ISO, US, written, abbreviated or month-year form."""
     try:
-        parsed = dateutil_parser.parse(date_string, fuzzy=True)
-        return parsed.date()
+        return dateutil_parser.parse(
+            date_string, fuzzy=True, default=datetime(1900, 1, 1)
+        ).date()
     except (ValueError, OverflowError):
         return None
