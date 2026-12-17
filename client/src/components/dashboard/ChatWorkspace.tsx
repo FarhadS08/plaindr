@@ -30,7 +30,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Kbd } from "@/components/ui/kbd";
 import { trpc } from "@/lib/trpc";
 import { useActiveOrgId } from "@/_core/hooks/useActiveOrg";
-import { api, type QuerySource } from "@/lib/api";
+import { api, MAX_QUESTION_CHARS, type QuerySource } from "@/lib/api";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime, hostFromUrl } from "./diff-helpers";
 import { AnswerCard, lastCitationIndex } from "./AnswerCard";
@@ -140,6 +141,22 @@ export function ChatWorkspace() {
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // Switching organization changes the conversation scope. Drop the
+  // selected conversation (and any in-flight stream) so new messages
+  // can't land in the previous scope's thread, then let the auto-pick
+  // above choose the newest conversation in the new scope.
+  const prevOrgIdRef = useRef(organizationId);
+  useEffect(() => {
+    if (prevOrgIdRef.current === organizationId) return;
+    prevOrgIdRef.current = organizationId;
+    abortRef.current?.abort();
+    setActiveId(null);
+    setStream({ kind: "idle" });
+    setHighlightedCitation(null);
+    setHoveredCitation(null);
+    hasInitiallySelectedRef.current = false;
+  }, [organizationId]);
+
   // Prefill from ?q= — the command palette hands off to this page with
   // the user's query in the URL. Consume it once, flip to text mode,
   // and strip it from the URL so a refresh doesn't re-apply.
@@ -204,6 +221,12 @@ export function ChatWorkspace() {
   async function submit() {
     const trimmed = question.trim();
     if (!trimmed) return;
+    if (trimmed.length > MAX_QUESTION_CHARS) {
+      toast.error(
+        `Questions are limited to ${MAX_QUESTION_CHARS} characters (yours has ${trimmed.length}).`,
+      );
+      return;
+    }
     setQuestion("");
     await submitQuestion(trimmed);
   }
@@ -218,6 +241,12 @@ export function ChatWorkspace() {
   async function submitQuestion(rawQuestion: string) {
     const trimmed = rawQuestion.trim();
     if (!trimmed || isStreaming) return;
+    if (trimmed.length > MAX_QUESTION_CHARS) {
+      toast.error(
+        `Questions are limited to ${MAX_QUESTION_CHARS} characters (yours has ${trimmed.length}).`,
+      );
+      return;
+    }
 
     let conversationId: string;
     let freshConversation = false;
@@ -259,14 +288,23 @@ export function ChatWorkspace() {
     let finalSources: QuerySource[] = [];
 
     // Prepend the user's profile context only when there's anything
-    // worth saying — keeps queries from unnecessary orgs clean.
+    // worth saying — keeps queries from unnecessary orgs clean. The
+    // backend caps `question` at MAX_QUESTION_CHARS, so the context is
+    // trimmed (or dropped) to fit; the user's question is never cut.
     const profileContext = formatProfileContext(profile);
-    const augmentedQuestion = profileContext
-      ? `${profileContext}\n\n${trimmed}`
+    const contextBudget = MAX_QUESTION_CHARS - trimmed.length - 2; // "\n\n"
+    const fittedContext =
+      profileContext && contextBudget >= 40
+        ? profileContext.length <= contextBudget
+          ? profileContext
+          : `${profileContext.slice(0, contextBudget - 2).trimEnd()}…]`
+        : "";
+    const augmentedQuestion = fittedContext
+      ? `${fittedContext}\n\n${trimmed}`
       : trimmed;
 
     await api.streamQuery(
-      { question: augmentedQuestion },
+      { question: augmentedQuestion, organization_id: organizationId },
       {
         signal: controller.signal,
         onSources: sources => {
@@ -294,6 +332,10 @@ export function ChatWorkspace() {
           await finishStream(shell.id, finalText, finalSources, {
             conversationId,
             freshConversation,
+            error:
+              err instanceof Error && err.message
+                ? err.message
+                : "Something went wrong while answering.",
           });
         },
       },
@@ -305,8 +347,23 @@ export function ChatWorkspace() {
     shellId: string,
     text: string,
     sources: QuerySource[],
-    opts: { conversationId: string; freshConversation: boolean },
+    opts: {
+      conversationId: string;
+      freshConversation: boolean;
+      error?: string;
+    },
   ) {
+    // Never fail silently: the user's question is persisted either way,
+    // so tell them why no (or only a partial) answer came back.
+    if (opts.error) {
+      toast.error(
+        text.trim()
+          ? `The answer was cut short: ${opts.error}`
+          : `Couldn't get an answer: ${opts.error}`,
+      );
+    } else if (!text.trim()) {
+      toast.error("Couldn't get an answer — the service returned nothing. Please try again.");
+    }
     try {
       if (text.trim()) {
         await updateMessage.mutateAsync({

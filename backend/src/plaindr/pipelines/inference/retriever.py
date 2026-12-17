@@ -16,6 +16,7 @@ from plaindr.clients.storage import SupabaseStorageClient
 from plaindr.config import Settings
 from plaindr.models.policy import PolicyDocument
 from plaindr.pipelines.inference.planner import plan_policies
+from plaindr.utils.storage_path import is_owned_storage_path
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +34,18 @@ _TEXT_MAX_SOURCES = 8
 _USER_POLICY_MAX_BYTES = 30 * 1024  # 30 KB hard cap
 
 # Name of the Supabase Storage bucket that holds user-submitted policies.
-# Kept here (rather than on `Settings`) because it's a retriever-only
-# concern until the submission pipeline agent standardizes the name.
-# Fallback bucket name only used when a row's `storage_bucket` column
-# is NULL. Real rows always carry the bucket explicitly, so this is a
-# safety net for pre-feature-flag migrations.
-# lands and agrees on a bucket name.
-_USER_POLICIES_BUCKET_DEFAULT = "user-policies"  # keep in sync with Settings.user_policies_bucket
+# Only used by the generic `download(bucket, path)` fallback when the
+# storage client predates `download_user_policy`.
+# Keep in sync with Settings.user_policies_bucket.
+_USER_POLICIES_BUCKET_DEFAULT = "user-policies"
+
+# Columns that actually exist on `user_policies` (migration 011). PostgREST
+# rejects the whole request if any selected column is unknown, so keep this
+# list to real columns only.
+_USER_POLICY_COLUMNS = (
+    "id, user_id, organization_id, url, title, content_hash, "
+    "storage_path, is_canonical_mirror"
+)
 
 _SUBJECTIVE_RE = re.compile(
     r"\b(best|worst|safest|most ethical|most secure|better|worse"
@@ -57,21 +63,8 @@ def _anthropic_client(api_key: str) -> anthropic.Anthropic:
 
 # ── Service-role Supabase client for user_policies table ─────────────
 #
-# The submission-pipeline agent may land `supabase_table.py` with a
-# shared helper. Until that's in the repo we keep a minimal fallback
-# here so this retriever can be exercised end-to-end in isolation.
 # The client is cached at module level — opening a new HTTP/TLS client
 # per query would tank throughput.
-
-try:  # pragma: no cover - import-time branch, covered by the `import plaindr...` smoke test
-    from plaindr.clients.supabase_table import (  # type: ignore
-        fetch_user_policies_for_scope as _external_fetch,
-    )
-
-    _HAS_EXTERNAL_TABLE_HELPER = True
-except Exception:  # noqa: BLE001 — any import failure → local fallback
-    _external_fetch = None  # type: ignore[assignment]
-    _HAS_EXTERNAL_TABLE_HELPER = False
 
 
 @lru_cache(maxsize=4)
@@ -128,18 +121,6 @@ def _fetch_user_policies_for_scope(
     if not user_id and not organization_id:
         return []
 
-    # Prefer the shared helper from supabase_table.py when it exists —
-    # keeps service-role code paths centralized for the submission agent.
-    if _HAS_EXTERNAL_TABLE_HELPER and _external_fetch is not None:
-        try:
-            return _external_fetch(settings, user_id, organization_id)
-        except Exception:
-            logger.exception(
-                "supabase_table.fetch_user_policies_for_scope failed"
-                " — falling back to inline query"
-            )
-            # Fall through to the local implementation.
-
     try:
         client = _service_supabase(
             settings.supabase_url,
@@ -159,11 +140,7 @@ def _fetch_user_policies_for_scope(
     or_expr = ",".join(clauses)
 
     try:
-        builder = client.table("user_policies").select(
-            "id, user_id, organization_id, url, title, "
-            "storage_bucket, storage_path, "
-            "is_canonical_mirror, canonical_source_url"
-        )
+        builder = client.table("user_policies").select(_USER_POLICY_COLUMNS)
         rows = builder.or_(or_expr).execute().data or []
     except Exception:
         logger.exception(
@@ -334,21 +311,31 @@ def _user_policy_rows_to_docs(
 ) -> list[RetrievalDoc]:
     """Turn raw `user_policies` rows into `RetrievalDoc` instances.
 
-    Skips canonical mirrors (already in the canonical corpus) and rows
-    whose markdown can't be fetched. Content is capped and wrapped in
+    Skips canonical mirrors (``is_canonical_mirror=true`` means the
+    content lives in the canonical corpus under ``url`` and is already
+    reachable through the canonical path) and rows whose markdown can't
+    be fetched. Rows whose ``storage_path`` escapes the owner's
+    ``<owner_id>/`` prefix are dropped. Content is capped and wrapped in
     a `<user_submitted>` tag to mark it as untrusted input.
     """
+    bucket = (
+        getattr(settings, "user_policies_bucket", None)
+        or _USER_POLICIES_BUCKET_DEFAULT
+    )
     docs: list[RetrievalDoc] = []
     for row in rows:
         if row.get("is_canonical_mirror"):
             continue
 
-        bucket = (
-            row.get("storage_bucket")
-            or _USER_POLICIES_BUCKET_DEFAULT
-        )
         path = row.get("storage_path")
         if not path:
+            continue
+        if not is_owned_storage_path(row, str(path)):
+            logger.warning(
+                "Skipping user_policies row id=%s — storage_path outside "
+                "owner namespace",
+                row.get("id"),
+            )
             continue
 
         markdown = _download_user_policy_markdown(settings, bucket, path)
@@ -555,8 +542,46 @@ def query_stream(
     Yields SSE-formatted events matching the old interface:
       - data: {"type":"sources",...}
       - data: {"type":"token","text":"..."}
+      - data: {"type":"error","message":"..."}   (only on failure)
       - data: {"type":"done"}
+
+    Any exception from planning or answer generation is logged and
+    surfaced as an ``error`` frame followed by the normal ``done`` frame,
+    so the client always sees a terminal event instead of a dropped
+    connection.
     """
+    try:
+        yield from _query_stream_events(
+            question, settings, store, company_filter, policy_type_filter,
+            user_id=user_id,
+            organization_id=organization_id,
+        )
+    except Exception:
+        logger.exception("Streaming query failed")
+        error_event = json.dumps({
+            "type": "error",
+            "message": _STREAM_ERROR_MESSAGE,
+        })
+        yield f"data: {error_event}\n\n"
+        yield f"data: {json.dumps({'type': 'done'})}\n\n"
+
+
+_STREAM_ERROR_MESSAGE = (
+    "Something went wrong while generating the answer. Please try again."
+)
+
+
+def _query_stream_events(
+    question: str,
+    settings: Settings,
+    store: PolicyStore,
+    company_filter: str | None,
+    policy_type_filter: str | None,
+    *,
+    user_id: str | None,
+    organization_id: str | None,
+) -> Iterator[str]:
+    """Body of :func:`query_stream`; may raise — the wrapper handles it."""
     policies = _select_sources(
         question, settings, store, company_filter, policy_type_filter,
         max_sources=_TEXT_MAX_SOURCES,
