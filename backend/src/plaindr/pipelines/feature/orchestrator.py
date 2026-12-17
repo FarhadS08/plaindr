@@ -380,12 +380,12 @@ def _rescrape_user_policies(
                 policy_type="user_submitted",
             )
             sr = scrape_task(scraper, task, agent=agent)
-            if sr.error or not sr.markdown:
+            if sr.error or not sr.raw_markdown:
                 table.mark_user_policy_status(row_id, "failed", error=sr.error or "no markdown")
                 failed += 1
                 continue
 
-            cleaned = clean_markdown(sr.markdown)
+            cleaned = clean_markdown(sr.raw_markdown)
             new_hash = md5_hash(cleaned)
             old_hash = row.get("content_hash")
 
