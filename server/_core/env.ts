@@ -6,9 +6,8 @@ export const ENV = {
   // Supabase (auth + database)
   supabaseUrl: process.env.VITE_SUPABASE_URL ?? "",
   supabaseAnonKey: process.env.VITE_SUPABASE_ANON_KEY ?? "",
-  // OpenAI chat completions (conversation titles, tag suggestions)
-  openaiApiKey: process.env.OPENAI_API_KEY ?? "",
-  openaiModel: process.env.OPENAI_MODEL || "gpt-4o-mini",
+  // Claude (conversation titles, tag suggestions)
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? "",
   // Legacy Manus Forge APIs (storage, image generation, notifications, etc.)
   forgeApiUrl: process.env.BUILT_IN_FORGE_API_URL ?? "",
   forgeApiKey: process.env.BUILT_IN_FORGE_API_KEY ?? "",
