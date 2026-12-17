@@ -402,8 +402,8 @@ def test_ingest_stream_emits_frames(monkeypatch):
 
     app = create_app()
     app.dependency_overrides[up._require_feature_enabled] = lambda: None
-    app.dependency_overrides[up._require_user] = lambda: "user-1"
-    app.dependency_overrides[up._get_table_client] = lambda: _Table()
+    app.dependency_overrides[up.require_user] = lambda: "user-1"
+    app.dependency_overrides[up.get_table_client] = lambda: _Table()
     app.dependency_overrides[get_policy_store] = lambda: object()
     app.dependency_overrides[get_settings] = lambda: _Settings()
     client = TestClient(app)
@@ -447,8 +447,8 @@ def test_ingest_stream_rejects_off_domain(monkeypatch):
 
     app = create_app()
     app.dependency_overrides[up._require_feature_enabled] = lambda: None
-    app.dependency_overrides[up._require_user] = lambda: "user-1"
-    app.dependency_overrides[up._get_table_client] = lambda: _Table()
+    app.dependency_overrides[up.require_user] = lambda: "user-1"
+    app.dependency_overrides[up.get_table_client] = lambda: _Table()
     app.dependency_overrides[get_policy_store] = lambda: object()
     app.dependency_overrides[get_settings] = lambda: _Settings()
     client = TestClient(app)
@@ -500,8 +500,8 @@ def test_ingest_stream_link_upsert_failure_is_best_effort(monkeypatch):
 
     app = create_app()
     app.dependency_overrides[up._require_feature_enabled] = lambda: None
-    app.dependency_overrides[up._require_user] = lambda: "user-1"
-    app.dependency_overrides[up._get_table_client] = lambda: _Table()
+    app.dependency_overrides[up.require_user] = lambda: "user-1"
+    app.dependency_overrides[up.get_table_client] = lambda: _Table()
     app.dependency_overrides[get_policy_store] = lambda: object()
     app.dependency_overrides[get_settings] = lambda: _Settings()
     client = TestClient(app)

@@ -47,9 +47,9 @@ def discover_client() -> Generator[TestClient, None, None]:
         name="OpenAI", category="AI Chat", main_url="https://openai.com"
     )
     app.dependency_overrides[up._require_feature_enabled] = lambda: None
-    app.dependency_overrides[up._require_user] = lambda: "user-1"
+    app.dependency_overrides[up.require_user] = lambda: "user-1"
     app.dependency_overrides[up._get_firecrawl] = lambda: _FakeFirecrawl()
-    app.dependency_overrides[up._get_table_client] = lambda: _FakeTable()
+    app.dependency_overrides[up.get_table_client] = lambda: _FakeTable()
     app.dependency_overrides[get_policy_store] = lambda: _FakeStore([matched])
     app.dependency_overrides[get_settings] = lambda: _FakeSettings()
     yield TestClient(app)

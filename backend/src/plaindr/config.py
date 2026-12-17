@@ -45,15 +45,15 @@ class Settings(BaseSettings):
     # Anthropic (diff analysis + RAG answer generation)
     anthropic_api_key: SecretStr = SecretStr("")
 
-    # ElevenLabs (voice agent)
+    # ElevenLabs (voice agent). The agent ID isn't secret: the agent only
+    # accepts signed URLs, which need the API key.
     elevenlabs_api_key: SecretStr = SecretStr("")
-    elevenlabs_webhook_secret: SecretStr = SecretStr("")
+    elevenlabs_agent_id: str = "agent_2701kcbghv37fdjrz3q3br2xnsrk"
 
     @field_validator(
         "anthropic_api_key",
         "firecrawl_api_key",
         "elevenlabs_api_key",
-        "elevenlabs_webhook_secret",
         "supabase_service_key",
         mode="before",
     )

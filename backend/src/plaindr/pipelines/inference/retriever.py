@@ -695,46 +695,6 @@ def query_voice(
     )
 
 
-def query_voice_stream(
-    question: str,
-    settings: Settings,
-    store: PolicyStore,
-    company_filter: str | None = None,
-    policy_type_filter: str | None = None,
-    *,
-    user_id: str | None = None,
-    organization_id: str | None = None,
-) -> Iterator[str]:
-    """Streaming voice query — yields raw text chunks (not SSE)."""
-    if _is_subjective(question):
-        yield (
-            "That's a subjective question I can't answer. "
-            "I can only tell you what the policies state."
-        )
-        return
-
-    policies = _select_sources(
-        question, settings, store, company_filter, policy_type_filter,
-        max_sources=_VOICE_MAX_SOURCES,
-        user_id=user_id,
-        organization_id=organization_id,
-    )
-
-    if not policies:
-        yield (
-            "I don't have that policy information in my knowledge base."
-        )
-        return
-
-    prompt = _build_voice_prompt(question, policies)
-    yield from _stream_answer(
-        prompt,
-        settings,
-        model=_VOICE_MODEL,
-        max_tokens=_VOICE_MAX_TOKENS,
-    )
-
-
 def _build_voice_prompt(question: str, policies: list[_AnyDoc]) -> str:
     """Build a prompt optimized for spoken responses.
 

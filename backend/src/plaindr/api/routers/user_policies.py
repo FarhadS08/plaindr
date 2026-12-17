@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from plaindr.models.company import CompanyDocument
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -37,6 +37,8 @@ from plaindr.api.dependencies import (
     get_policy_store,
     get_settings,
     get_storage_client,
+    get_table_client,
+    require_user,
 )
 from plaindr.api.rate_limit import SlidingWindowLimiter
 from plaindr.clients.policy_store import PolicyStore
@@ -70,43 +72,6 @@ _MAX_URL_LENGTH = 2048
 
 
 # ── Dependencies ────────────────────────────────────────────
-
-
-def _get_table_client(
-    settings: Settings = Depends(get_settings),
-) -> SupabaseTableClient:
-    # Built per-request so Settings changes in tests propagate — the
-    # underlying supabase-py client is cheap to construct.
-    return SupabaseTableClient(settings)
-
-
-def _require_user(
-    authorization: str | None = Header(default=None),
-    table: SupabaseTableClient = Depends(_get_table_client),
-) -> str:
-    """Resolve the caller's user_id from ``Authorization: Bearer ...``.
-
-    Raises 401 when the header is missing or the token is rejected
-    by Supabase. We return the user id as a plain string — that's
-    what the JWT carries and what the ``user_policies.user_id``
-    column stores (Clerk IDs are strings; Supabase auth ids are UUIDs
-    but we keep the column as text so both shapes fit).
-    """
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=401, detail="Missing Bearer token"
-        )
-    token = authorization.split(" ", 1)[1].strip()
-    if not token:
-        raise HTTPException(
-            status_code=401, detail="Empty Bearer token"
-        )
-    user_id = table.verify_jwt(token)
-    if not user_id:
-        raise HTTPException(
-            status_code=401, detail="Invalid or expired token"
-        )
-    return user_id
 
 
 def _require_feature_enabled(
@@ -258,9 +223,9 @@ def _assert_owned_storage_path(row: dict[str, Any], storage_path: str) -> None:
 )
 def submit_policy(
     body: SubmitRequest,
-    user_id: str = Depends(_require_user),
+    user_id: str = Depends(require_user),
     settings: Settings = Depends(get_settings),
-    table: SupabaseTableClient = Depends(_get_table_client),
+    table: SupabaseTableClient = Depends(get_table_client),
     storage: SupabaseStorageClient = Depends(get_storage_client),
     store: PolicyStore = Depends(get_policy_store),
 ) -> SubmitResponse:
@@ -373,8 +338,8 @@ def submit_policy(
 def list_my_policies(
     organization_id: str | None = None,
     user_id_filter: str | None = None,
-    user_id: str = Depends(_require_user),
-    table: SupabaseTableClient = Depends(_get_table_client),
+    user_id: str = Depends(require_user),
+    table: SupabaseTableClient = Depends(get_table_client),
 ) -> list[UserPolicyListItem]:
     """List rows visible to the caller.
 
@@ -419,8 +384,8 @@ def list_my_policies(
 )
 def get_markdown(
     policy_id: str,
-    user_id: str = Depends(_require_user),
-    table: SupabaseTableClient = Depends(_get_table_client),
+    user_id: str = Depends(require_user),
+    table: SupabaseTableClient = Depends(get_table_client),
     storage: SupabaseStorageClient = Depends(get_storage_client),
     store: PolicyStore = Depends(get_policy_store),
 ) -> MarkdownResponse:
@@ -471,8 +436,8 @@ def get_markdown(
 )
 def delete_policy(
     policy_id: str,
-    user_id: str = Depends(_require_user),
-    table: SupabaseTableClient = Depends(_get_table_client),
+    user_id: str = Depends(require_user),
+    table: SupabaseTableClient = Depends(get_table_client),
     storage: SupabaseStorageClient = Depends(get_storage_client),
 ) -> dict[str, bool]:
     """Delete a user_policies row and its private storage object.
@@ -527,9 +492,9 @@ def _get_firecrawl(
 )
 def discover_policies(
     body: DiscoverRequest,
-    user_id: str = Depends(_require_user),
+    user_id: str = Depends(require_user),
     settings: Settings = Depends(get_settings),
-    table: SupabaseTableClient = Depends(_get_table_client),
+    table: SupabaseTableClient = Depends(get_table_client),
     store: PolicyStore = Depends(get_policy_store),
     firecrawl=Depends(_get_firecrawl),
 ) -> DiscoverResponse:
@@ -780,9 +745,9 @@ class IngestRequest(BaseModel):
 )
 def ingest_stream(
     body: IngestRequest,
-    user_id: str = Depends(_require_user),
+    user_id: str = Depends(require_user),
     settings: Settings = Depends(get_settings),
-    table: SupabaseTableClient = Depends(_get_table_client),
+    table: SupabaseTableClient = Depends(get_table_client),
     storage: SupabaseStorageClient = Depends(get_storage_client),
     store: PolicyStore = Depends(get_policy_store),
 ) -> StreamingResponse:
