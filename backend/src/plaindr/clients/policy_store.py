@@ -591,8 +591,11 @@ class PolicyStore:
             raw = self._storage.download_text(
                 self._settings.archive_bucket, path
             )
-        except Exception:
-            logger.warning("Failed to download diff file %s", path)
+        except Exception as exc:
+            logger.warning(
+                "Failed to download diff file %s: %s: %s",
+                path, type(exc).__name__, exc,
+            )
             return None
 
         try:
