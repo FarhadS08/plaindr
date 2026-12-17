@@ -1,4 +1,4 @@
-import { invokeLLM } from "./_core/llm";
+import { askClaude } from "./_core/llm";
 
 export interface ConversationMessage {
   role: 'user' | 'assistant';
@@ -99,18 +99,12 @@ Respond with ONLY the title text, nothing else.`;
       : `Create a title for this conversation:\n\n${conversationText}`;
 
     try {
-      const response = await invokeLLM({
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt }
-        ],
-        max_tokens: 50,
-        // Note: temperature not supported by current LLM interface
+      const generatedTitle = await askClaude({
+        system: systemPrompt,
+        prompt: userPrompt,
       });
 
-      const generatedTitle = response.choices[0]?.message?.content;
-      
-      if (typeof generatedTitle === 'string' && generatedTitle.trim()) {
+      if (generatedTitle.trim()) {
         // Clean up the title
         let cleanTitle = generatedTitle
           .trim()

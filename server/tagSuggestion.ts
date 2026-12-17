@@ -1,4 +1,4 @@
-import { invokeLLM } from "./_core/llm";
+import { askClaude } from "./_core/llm";
 
 interface TagSuggestion {
   name: string;
@@ -60,42 +60,32 @@ Respond in JSON format:
 }`;
 
   try {
-    const response = await invokeLLM({
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: `Analyze this conversation and suggest tags:\n\n${conversationText}` }
-      ],
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "tag_suggestions",
-          strict: true,
-          schema: {
-            type: "object",
-            properties: {
-              suggestions: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    name: { type: "string", description: "The tag name (1-3 words)" },
-                    confidence: { type: "number", description: "Confidence score 0.0-1.0" },
-                    reason: { type: "string", description: "Brief explanation for this suggestion" }
-                  },
-                  required: ["name", "confidence", "reason"],
-                  additionalProperties: false
-                }
-              }
-            },
-            required: ["suggestions"],
-            additionalProperties: false
+    const content = await askClaude({
+      system: systemPrompt,
+      prompt: `Analyze this conversation and suggest tags:\n\n${conversationText}`,
+      schema: {
+        type: "object",
+        properties: {
+          suggestions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string", description: "The tag name (1-3 words)" },
+                confidence: { type: "number", description: "Confidence score 0.0-1.0" },
+                reason: { type: "string", description: "Brief explanation for this suggestion" }
+              },
+              required: ["name", "confidence", "reason"],
+              additionalProperties: false
+            }
           }
-        }
+        },
+        required: ["suggestions"],
+        additionalProperties: false
       }
     });
 
-    const content = response.choices[0]?.message?.content;
-    if (!content || typeof content !== 'string') {
+    if (!content) {
       return {
         suggestions: [],
         success: false,
@@ -103,8 +93,8 @@ Respond in JSON format:
       };
     }
 
-    const parsed = JSON.parse(content as string);
-    
+    const parsed = JSON.parse(content);
+
     // Validate and normalize suggestions
     const suggestions: TagSuggestion[] = (parsed.suggestions || [])
       .filter((s: any) => s.name && typeof s.confidence === 'number')
