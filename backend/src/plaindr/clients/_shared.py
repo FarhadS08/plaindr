@@ -30,10 +30,48 @@ COOKIE_SELECTORS = (
 
 # Selectors for expandable / collapsible policy sections
 EXPAND_SELECTORS = (
-    "[class*='read-more'], [class*='show-more'], "
-    "[class*='expand'], details summary, "
+    "[class*='read-more'], [class*='show-more'], [class*='expand'], "
     ".accordion-toggle, [aria-expanded='false']"
 )
+
+# Opens collapsed policy text without leaving the page. Site menus, "manage
+# cookies" buttons and links to other pages match EXPAND_SELECTORS too, and
+# clicking those replaces the policy with whatever page they lead to.
+EXPAND_SCRIPT = (
+    """
+(function () {
+  var siteParts = 'nav, header, footer, aside, dialog, [role="navigation"], '
+    + '[role="banner"], [role="contentinfo"], [role="menu"], '
+    + '[role="menubar"], [role="dialog"]';
+  function leadsAway(el) {
+    var link = el.closest && el.closest('a[href]');
+    return !!link && link.getAttribute('href').charAt(0) !== '#';
+  }
+  document.addEventListener('click', function (event) {
+    if (leadsAway(event.target)) event.preventDefault();
+  }, true);
+  document.querySelectorAll('details').forEach(function (el) { el.open = true; });
+  document.querySelectorAll("%s").forEach(function (el) {
+    if (el.closest(siteParts) || el.hasAttribute('aria-haspopup')) return;
+    if (leadsAway(el)) return;
+    try { el.click(); } catch (e) {}
+  });
+})()
+"""
+    % EXPAND_SELECTORS
+).strip()
+
+
+def left_the_page(landed: str | None, ended: str | None) -> bool:
+    """True if the browser ended on another page than the one it landed on.
+
+    Compares with the address after redirects, not the one asked for:
+    /terms often leads to /terms-of-use. "#section" and "?tab=" stay put.
+    """
+    if not landed or not ended:
+        return False
+    a, b = urlparse(landed), urlparse(ended)
+    return (a.netloc, a.path.rstrip("/")) != (b.netloc, b.path.rstrip("/"))
 
 
 # ── Iframe URL filtering ─────────────────────────────

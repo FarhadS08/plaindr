@@ -17,12 +17,13 @@ from pydantic import BaseModel
 
 from plaindr.clients._shared import (
     COOKIE_SELECTORS,
-    EXPAND_SELECTORS,
+    EXPAND_SCRIPT,
     extract_iframe_urls_from_html,
     extract_pdf_from_url,
     find_next_page_url,
     find_next_page_url_html,
     is_policy_iframe,
+    left_the_page,
 )
 from plaindr.config import Settings
 
@@ -98,8 +99,9 @@ class FirecrawlClient:
             )
 
         actions: list[dict] = [
-            # 1. Wait for initial JS rendering
+            # 1. Wait for initial JS rendering, then note where we landed
             {"type": "wait", "milliseconds": 2000},
+            {"type": "executeJavascript", "script": "location.href"},
             # 2. Dismiss cookie consent / GDPR banners (no-op if not present)
             {"type": "executeJavascript", "script": safe_click_script(COOKIE_SELECTORS)},
             {"type": "wait", "milliseconds": 500},
@@ -107,7 +109,7 @@ class FirecrawlClient:
             {"type": "scroll", "direction": "down", "amount": 5},
             {"type": "wait", "milliseconds": 1000},
             # 4. Expand collapsed "read more" / accordion sections
-            {"type": "executeJavascript", "script": safe_click_script(EXPAND_SELECTORS)},
+            {"type": "executeJavascript", "script": EXPAND_SCRIPT},
             {"type": "wait", "milliseconds": 500},
             # 5. Scroll back up so scrape captures full page
             {"type": "scroll", "direction": "up", "amount": 5},
@@ -121,6 +123,14 @@ class FirecrawlClient:
             actions=actions,
             wait_for=3000,
         )
+        returns = (result.actions or {}).get("javascriptReturns") or []
+        landed = returns[0].get("value") if returns else None
+        ended = result.metadata.url if result.metadata else None
+        if left_the_page(landed, ended):
+            logger.warning(
+                "A click left %s for %s; reading it again without clicks", url, ended,
+            )
+            return self.scrape(url)
         markdown = result.markdown or ""
         if not markdown:
             logger.warning("Agentic scrape returned no markdown for %s", url)
