@@ -54,6 +54,7 @@ from plaindr.pipelines.feature.scraper import (
 from plaindr.pipelines.feature.url_discovery import discover_missing_urls
 from plaindr.pipelines.inference.analyzer import analyze_policy_change
 from plaindr.pipelines.inference.differ import (
+    changed_wording,
     compute_diff,
     diff_summary_stats,
     diff_to_unified_text,
@@ -429,7 +430,7 @@ def _rescrape_user_policies(
                 old_content = None
 
             if old_content is not None:
-                confirmed = _confirm_same_policy(scraper, url, old_content, cleaned)
+                confirmed = _confirm_same_policy(scraper, task, old_content, cleaned)
                 if confirmed is None:
                     table.mark_user_policy_status(
                         row_id, "failed", error="The page now shows something else",
@@ -687,9 +688,7 @@ def _rescrape_policy(
         )
         return
 
-    confirmed = _confirm_same_policy(
-        scraper, str(policy.source_url), policy.content, cleaned,
-    )
+    confirmed = _confirm_same_policy(scraper, task, policy.content, cleaned)
     if confirmed is None:
         result.wrong_page += 1
         result.errors.append(
@@ -719,19 +718,33 @@ def _rescrape_policy(
 
 def _confirm_same_policy(
     scraper: ScraperProtocol,
-    url: str,
+    task: ScrapingTask,
     saved: str,
     cleaned: str,
 ) -> str | None:
-    """Return the text to save for this policy, or None to keep the saved one.
+    """Return the text to save for this policy, or None if it is another page.
+
+    A policy that seems updated is read a second time, see _seen_twice.
 
     Text with nothing in common with the saved policy is usually another page:
     a click, a redirect or the AI agent went elsewhere. So read the page once
     more, without clicks, and only replace the policy if that second reading
     is the known policy, or agrees that all of it was rewritten.
     """
+    url = str(task.policy_url)
     if same_document(saved, cleaned):
-        return cleaned
+        if not compute_diff(saved, cleaned):
+            return cleaned
+        # The same way as before: without clicks, other parts would be missing.
+        # No agent, which is slow, costs more and words things differently.
+        second = scrape_task(scraper, task)
+        again = clean_markdown(second.raw_markdown) if second.success else ""
+        if not validate_content(again, url).is_valid:
+            return cleaned
+        kept = _seen_twice(saved, cleaned, again)
+        if not compute_diff(saved, kept):
+            logger.info("A second reading did not confirm the change: %s", url)
+        return kept
 
     again = _scrape_again(scraper, url)
     if not validate_content(again, url).is_valid:
@@ -749,6 +762,21 @@ def _confirm_same_policy(
             return None
     logger.info("Policy was rewritten completely: %s", url)
     return cleaned
+
+
+def _seen_twice(saved: str, first: str, second: str) -> str:
+    """Choose between two readings of a page that seems to have changed.
+
+    Sites show different versions by country or at random, and pages load only
+    in part, so a change counts if both readings have it.
+    """
+    gone_first, new_first = changed_wording(saved, first)
+    gone_second, new_second = changed_wording(saved, second)
+    if not (gone_first & gone_second or new_first & new_second):
+        return saved
+    if gone_second <= gone_first and len(new_second) <= len(new_first):
+        return second  # closer to the saved policy, and not for lack of text
+    return first
 
 
 def _scrape_again(scraper: ScraperProtocol, url: str) -> str:
