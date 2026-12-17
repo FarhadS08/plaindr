@@ -10,11 +10,28 @@ export type ChangeType = "added" | "removed" | "modified";
 export type Severity = "info" | "warning" | "breaking";
 export type RiskLevel = DiffAnalysis["risk_level"];
 
+/** A change's risk level, or the fact that nobody has rated it. */
+export type RiskRating = RiskLevel | "not_analyzed";
+
+/**
+ * The one place that decides a change's risk. A change whose analysis is
+ * missing has an unknown risk, not a low one, so never write
+ * `analysis?.risk_level ?? "low"` in a component.
+ */
+export function riskOf(
+  diff: Pick<DiffDocument, "analysis"> | null | undefined,
+): RiskRating {
+  return diff?.analysis?.risk_level ?? "not_analyzed";
+}
+
 /**
  * Returns colour classes for a risk level. We return class strings (not
  * inline style) so Tailwind's JIT keeps everything in the build.
+ *
+ * Low is already grey, so "not analyzed" differs by shape: its marker is
+ * an outline, while every real rating is filled.
  */
-export function riskTone(level: RiskLevel | undefined | null) {
+export function riskTone(level: RiskRating) {
   switch (level) {
     case "critical":
       return {
@@ -48,12 +65,13 @@ export function riskTone(level: RiskLevel | undefined | null) {
         ring: "ring-zinc-500/10",
         label: "Low",
       };
-    default:
+    case "not_analyzed":
       return {
-        dot: "bg-muted-foreground/50",
-        badge: "bg-muted text-muted-foreground border-border",
+        dot: "bg-transparent ring-1 ring-inset ring-muted-foreground/70",
+        badge:
+          "bg-transparent text-muted-foreground border-dashed border-muted-foreground/50",
         ring: "ring-border",
-        label: "Pending",
+        label: "Not analyzed",
       };
   }
 }

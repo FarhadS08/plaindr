@@ -5,6 +5,7 @@ import {
   diffFallbackSummary,
   formatRelativeTime,
   hostFromUrl,
+  riskOf,
   riskTone,
 } from "./diff-helpers";
 import { cn } from "@/lib/utils";
@@ -18,7 +19,7 @@ type DiffCardProps = {
 };
 
 export function DiffCard({ diff, company, index = 0 }: DiffCardProps) {
-  const risk = riskTone(diff.analysis?.risk_level);
+  const risk = riskTone(riskOf(diff));
   const summary = diff.analysis?.summary ?? diffFallbackSummary(diff);
 
   return (

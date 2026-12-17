@@ -45,7 +45,7 @@ import { api, encodeSourceUrlForRoute } from "@/lib/api";
 import { useAuth } from "@/contexts/ClerkContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { cn } from "@/lib/utils";
-import { formatRelativeTime, riskTone } from "./diff-helpers";
+import { formatRelativeTime, riskOf, riskTone } from "./diff-helpers";
 import { trpc } from "@/lib/trpc";
 
 const navItems = [
@@ -244,7 +244,7 @@ export function AppSidebar() {
                     )}
                     {recent?.map(diff => {
                       const company = companies?.find(c => c.id === diff.author_id);
-                      const risk = diff.analysis?.risk_level ?? "low";
+                      const tone = riskTone(riskOf(diff));
                       return (
                         <Link
                           key={diff.id}
@@ -253,9 +253,10 @@ export function AppSidebar() {
                         >
                           <div className="flex items-center gap-2">
                             <span
+                              title={`Risk: ${tone.label}`}
                               className={cn(
                                 "h-1.5 w-1.5 rounded-full shrink-0",
-                                riskTone(risk).dot,
+                                tone.dot,
                               )}
                             />
                             <span className="text-[12px] truncate text-sidebar-foreground/90 group-hover:text-sidebar-foreground">

@@ -22,6 +22,7 @@ import {
   formatRelativeTime,
   hostFromUrl,
   prettyPolicyType,
+  riskOf,
   riskTone,
 } from "@/components/dashboard/diff-helpers";
 import { cn } from "@/lib/utils";
@@ -164,7 +165,7 @@ export default function PolicyDetailPage() {
                     </div>
                   )}
                   {history.map(d => {
-                    const tone = riskTone(d.analysis?.risk_level);
+                    const tone = riskTone(riskOf(d));
                     return (
                       <Link
                         key={d.id}
@@ -172,6 +173,7 @@ export default function PolicyDetailPage() {
                         className="flex items-start gap-3 px-4 py-3 hover:bg-accent/40 transition-colors"
                       >
                         <span
+                          title={`Risk: ${tone.label}`}
                           className={cn(
                             "mt-1 h-1.5 w-1.5 rounded-full shrink-0",
                             tone.dot,
