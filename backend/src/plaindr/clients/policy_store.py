@@ -19,7 +19,7 @@ import frontmatter
 import yaml
 from rapidfuzz import fuzz, process
 
-from plaindr.clients.storage import SupabaseStorageClient
+from plaindr.clients.storage import SupabaseStorageClient, is_not_found
 from plaindr.config import Settings
 from plaindr.models.company import CompanyDocument
 from plaindr.models.diff import DiffDocument
@@ -437,11 +437,12 @@ class PolicyStore:
             raw = self._storage.download_text(
                 self._settings.policies_bucket, "companies.yaml"
             )
-        except Exception:
-            logger.warning(
-                "Could not download companies.yaml"
-                " — starting with empty registry"
-            )
+        except Exception as exc:
+            # Only a missing file means "no companies yet". Carrying on after
+            # any other failure would file policies under the wrong company.
+            if not is_not_found(exc):
+                raise
+            logger.warning("No companies.yaml yet — starting with empty registry")
             return
 
         try:

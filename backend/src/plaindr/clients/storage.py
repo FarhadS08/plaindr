@@ -5,12 +5,66 @@ across the policies and policies-archive buckets.
 """
 
 import logging
+import time
+from collections.abc import Callable
 
+import httpx
+from storage3.exceptions import StorageApiError
 from supabase import create_client
 
 from plaindr.config import Settings
 
 logger = logging.getLogger(__name__)
+
+# After a quiet period Supabase answers the first requests with 500/544 while
+# it wakes up. Waiting 1+2+4+8+16 = 31 s in total covers that.
+_MAX_ATTEMPTS = 6
+_RETRY_BASE_DELAY = 1.0  # seconds, doubles each retry
+
+
+def _status(exc: BaseException | None) -> int | None:
+    """HTTP status behind a storage error, or None if there was no answer.
+
+    The library itself crashes on error pages it can't parse (HTML, or JSON
+    without a code). The original HTTP error is then further down the chain.
+    """
+    while exc is not None:
+        if isinstance(exc, StorageApiError) and str(exc.status).isdigit():
+            return int(exc.status)
+        if isinstance(exc, httpx.HTTPStatusError):
+            return exc.response.status_code
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def is_not_found(exc: Exception) -> bool:
+    """True when storage answered that the file does not exist."""
+    return _status(exc) == 404
+
+
+def _is_transient(exc: Exception) -> bool:
+    """True for failures that usually pass if the request is sent again."""
+    if isinstance(exc, httpx.TransportError):
+        return True
+    status = _status(exc)
+    return status is not None and (status >= 500 or status in (408, 429))
+
+
+def _with_retry[T](what: str, request: Callable[[], T]) -> T:
+    """Run a repeatable request, retrying transient failures; re-raise the last."""
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            return request()
+        except Exception as exc:
+            if attempt == _MAX_ATTEMPTS or not _is_transient(exc):
+                raise
+            delay = _RETRY_BASE_DELAY * (2 ** (attempt - 1))
+            logger.warning(
+                "Storage %s failed (attempt %d/%d), retrying in %.0fs: %s",
+                what, attempt, _MAX_ATTEMPTS, delay, exc,
+            )
+            time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 class SupabaseStorageClient:
@@ -34,16 +88,22 @@ class SupabaseStorageClient:
         content: bytes,
         content_type: str = "text/markdown",
     ) -> None:
-        """Upload a file to the specified bucket and path."""
-        self._client.storage.from_(bucket).upload(
-            path,
-            content,
-            file_options={"content-type": content_type, "upsert": "true"},
+        """Upload a file to the specified bucket and path (overwrites)."""
+        _with_retry(
+            f"upload {bucket}/{path}",
+            lambda: self._client.storage.from_(bucket).upload(
+                path,
+                content,
+                file_options={"content-type": content_type, "upsert": "true"},
+            ),
         )
 
     def download(self, bucket: str, path: str) -> bytes:
         """Download a file as raw bytes."""
-        return self._client.storage.from_(bucket).download(path)
+        return _with_retry(
+            f"download {bucket}/{path}",
+            lambda: self._client.storage.from_(bucket).download(path),
+        )
 
     def download_text(self, bucket: str, path: str) -> str:
         """Download a file and decode as UTF-8 text."""
@@ -55,7 +115,8 @@ class SupabaseStorageClient:
         """List files in a bucket under the given prefix, recursively.
 
         Returns a flat list of file objects (dicts with a 'name' key).
-        Directories are traversed automatically.
+        Directories are traversed automatically. Raises if storage can't be
+        read: a partial list would look like files had been removed.
         """
         result: list[dict] = []
         self._list_recursive(bucket, prefix, result)
@@ -74,17 +135,11 @@ class SupabaseStorageClient:
         page_size = 1000
         offset = 0
         while True:
-            try:
-                entries = self._client.storage.from_(bucket).list(
-                    prefix,
-                    {"limit": page_size, "offset": offset},
-                )
-            except Exception:
-                logger.warning(
-                    "Failed to list bucket=%s prefix=%s offset=%d",
-                    bucket, prefix, offset,
-                )
-                return
+            page = {"limit": page_size, "offset": offset}
+            entries = _with_retry(
+                f"list {bucket}/{prefix}",
+                lambda page=page: self._client.storage.from_(bucket).list(prefix, page),
+            )
 
             if not entries:
                 break
