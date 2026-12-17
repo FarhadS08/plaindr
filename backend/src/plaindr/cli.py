@@ -106,7 +106,7 @@ def _cmd_serve(host: str | None, port: int | None) -> None:
     # Presence-only env snapshot — never log values. If the deploy
     # fails, this is the first place to look.
     required = ["PORT", "SUPABASE_URL", "SUPABASE_SERVICE_KEY", "ANTHROPIC_API_KEY"]
-    optional = ["CORS_ORIGINS", "ELEVENLABS_API_KEY", "ELEVENLABS_WEBHOOK_SECRET"]
+    optional = ["CORS_ORIGINS", "ELEVENLABS_API_KEY", "ELEVENLABS_AGENT_ID"]
     for key in required:
         logger.info("env.required %s present=%s", key, bool(os.environ.get(key)))
     for key in optional:

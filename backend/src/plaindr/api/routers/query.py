@@ -43,7 +43,7 @@ def _optional_user(
 ) -> str | None:
     """Resolve the caller's user_id from a Bearer token, if present.
 
-    Unlike the user-policies router's ``_require_user`` this NEVER raises:
+    Unlike ``require_user`` this NEVER raises:
     the canonical corpus is public, so an anonymous query is valid and
     simply returns canonical-only results. A *valid* token unlocks the
     caller's private submissions; an absent or invalid token yields None.

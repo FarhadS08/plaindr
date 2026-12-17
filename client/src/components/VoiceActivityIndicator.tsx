@@ -33,12 +33,12 @@ const statusConfig: Record<VoiceAgentStatus, {
     pulseColor: 'bg-amber-500/30',
     animate: true,
   },
-  connected: {
-    icon: <Mic className="w-full h-full" />,
-    label: 'Connected',
-    color: 'text-emerald-500',
-    bgColor: 'bg-emerald-500/10',
-    pulseColor: 'bg-emerald-500/30',
+  thinking: {
+    icon: <Loader2 className="w-full h-full animate-spin" />,
+    label: 'Thinking...',
+    color: 'text-amber-500',
+    bgColor: 'bg-amber-500/10',
+    pulseColor: 'bg-amber-500/30',
     animate: true,
   },
   listening: {

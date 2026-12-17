@@ -14,7 +14,7 @@ interface VoiceButtonProps {
 const statusConfig: Record<VoiceAgentStatus, { icon: React.ReactNode; label: string; color: string }> = {
   idle: { icon: <Mic className="w-8 h-8" />, label: 'Start Voice Session', color: 'from-violet-500 to-purple-600' },
   connecting: { icon: <Loader2 className="w-8 h-8 animate-spin" />, label: 'Connecting...', color: 'from-amber-500 to-orange-600' },
-  connected: { icon: <Mic className="w-8 h-8" />, label: 'Ready to Listen', color: 'from-emerald-500 to-green-600' },
+  thinking: { icon: <Loader2 className="w-8 h-8 animate-spin" />, label: 'Thinking...', color: 'from-amber-500 to-orange-600' },
   speaking: { icon: <Volume2 className="w-8 h-8" />, label: 'Agent Speaking', color: 'from-blue-500 to-cyan-600' },
   listening: { icon: <Mic className="w-8 h-8" />, label: 'Listening...', color: 'from-rose-500 to-pink-600' },
   error: { icon: <MicOff className="w-8 h-8" />, label: 'Error - Try Again', color: 'from-red-500 to-red-700' },

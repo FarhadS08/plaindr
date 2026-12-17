@@ -109,15 +109,18 @@ export function ChatWorkspace() {
 
   // Voice transcripts route through submitQuestion so every spoken
   // question is persisted, answered with Sonnet (Fact Grid + citations),
-  // and shown in the feed — identical to a typed question. The
-  // ElevenLabs agent still speaks its shorter reply in parallel.
+  // and shown in the feed — identical to a typed question. A shorter
+  // spoken reply is generated and read aloud in parallel.
   // A ref keeps the callback stable across renders while letting us
   // reach the latest submitQuestion closure.
   const submitQuestionRef = useRef<(q: string) => Promise<void>>(async () => {});
+  // Conversation moves faster than the on-screen answers, so spoken
+  // questions wait their turn here instead of being dropped.
+  const [voiceQuestions, setVoiceQuestions] = useState<string[]>([]);
+  const [answeringVoiceQuestion, setAnsweringVoiceQuestion] = useState(false);
   const voice = useVoiceAgent({
-    onUserTranscript: text => {
-      void submitQuestionRef.current(text);
-    },
+    onUserTranscript: text => setVoiceQuestions(queue => [...queue, text]),
+    organizationId,
   });
   // Voice-first by default. Users flip to text; the mode persists for
   // the lifetime of the component (no localStorage — a session pref).
@@ -218,6 +221,17 @@ export function ChatWorkspace() {
     submitQuestionRef.current = submitQuestion;
   });
 
+  useEffect(() => {
+    if (isStreaming || answeringVoiceQuestion || voiceQuestions.length === 0) {
+      return;
+    }
+    setAnsweringVoiceQuestion(true);
+    setVoiceQuestions(queue => queue.slice(1));
+    void submitQuestionRef
+      .current(voiceQuestions[0])
+      .finally(() => setAnsweringVoiceQuestion(false));
+  }, [isStreaming, answeringVoiceQuestion, voiceQuestions]);
+
   async function submit() {
     const trimmed = question.trim();
     if (!trimmed) return;
@@ -235,8 +249,8 @@ export function ChatWorkspace() {
    * Run the full answer pipeline for an explicit question string.
    * Voice mode drives this via onUserTranscript, so every spoken
    * question gets persisted and rendered identically to a typed one —
-   * same DB rows, same Fact Grid, same citations. The ElevenLabs
-   * agent is the audio channel; this is the visual channel.
+   * same DB rows, same Fact Grid, same citations. The spoken reply
+   * is the audio channel; this is the visual channel.
    */
   async function submitQuestion(rawQuestion: string) {
     const trimmed = rawQuestion.trim();
@@ -1307,11 +1321,9 @@ function VoiceBar({ voice }: { voice: Voice }) {
         ? "Listening"
         : voice.status === "speaking"
           ? "Speaking"
-          : voice.status === "connected"
-            ? "Ready — speak now"
-            : voice.status === "error"
-              ? "Couldn't connect — try text mode or check mic permission"
-              : null;
+          : voice.status === "thinking"
+            ? "Thinking…"
+            : null;
   return (
     <div className="border-t border-border bg-background">
       <div className="max-w-3xl mx-auto px-4 py-4 md:px-6 md:py-5 flex flex-col items-center gap-3">
@@ -1326,15 +1338,13 @@ function VoiceBar({ voice }: { voice: Voice }) {
           </div>
         )}
         {voice.isSessionActive && !lastUser && hint && (
-          <div
-            className={cn(
-              "text-[11px] font-mono uppercase tracking-[0.14em]",
-              voice.status === "error"
-                ? "text-destructive"
-                : "text-muted-foreground",
-            )}
-          >
+          <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-muted-foreground">
             {hint}
+          </div>
+        )}
+        {voice.status === "error" && (
+          <div className="text-[12px] text-destructive text-center">
+            {voice.error ?? "Voice stopped. Try again or switch to text."}
           </div>
         )}
         <VoiceOrbButton
