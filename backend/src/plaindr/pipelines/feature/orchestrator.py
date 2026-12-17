@@ -93,8 +93,21 @@ class PipelineResult:
     policies_unchanged: int = 0
     policies_duplicate: int = 0
     diffs_computed: int = 0
+    analyses_failed: int = 0
     errors: list[str] = field(default_factory=list)
     completeness_entries: list[CompletenessEntry] = field(default_factory=list)
+
+    def failure_reason(self) -> str | None:
+        """Why the run as a whole was useless, or None if it did its work.
+
+        A few failed pages or analyses are normal; all of them failing means
+        something is broken (scraper, storage, AI key or model).
+        """
+        if self.tasks_total and not self.scrape_success:
+            return f"none of the {self.tasks_total} pages could be read"
+        if self.diffs_computed and self.analyses_failed >= self.diffs_computed:
+            return f"the AI analysis failed for all {self.diffs_computed} changes"
+        return None
 
 
 # ── Helpers: slugs and frontmatter ──────────────────────
@@ -282,6 +295,11 @@ def run_rescrape(settings: Settings) -> PipelineResult:
     storage = SupabaseStorageClient(settings)
     store = PolicyStore(storage, settings)
     store.load()
+    if not store.count_companies() or not store.count_policies():
+        raise RuntimeError(
+            f"Nothing to check: storage returned {store.count_companies()} "
+            f"companies, {store.count_policies()} policies"
+        )
 
     with ExitStack() as stack:
         scraper, agent, _discovery = _create_clients(settings, stack)
@@ -315,8 +333,6 @@ def run_rescrape(settings: Settings) -> PipelineResult:
                 "already completed, continuing",
             )
 
-    # Reload the store so downstream consumers see updated data
-    store.reload()
     logger.info("Rescrape complete: %s", result)
     _write_completeness_report(result, "rescrape")
     return result
@@ -724,7 +740,7 @@ def _upsert_and_sync(
         _archive_old_version(existing, company_slug, filename, storage)
         _compute_and_store_diff(
             existing, doc, company_slug, filename, settings, storage, store,
-            precomputed_hunks=hunks,
+            result, precomputed_hunks=hunks,
         )
         result.diffs_computed += 1
     else:
@@ -765,6 +781,7 @@ def _compute_and_store_diff(
     settings: Settings,
     storage: SupabaseStorageClient,
     store: PolicyStore,
+    result: PipelineResult,
     precomputed_hunks: list | None = None,
 ) -> None:
     """Compute diff between old and new policy, run AI analysis, upload to archive.
@@ -799,6 +816,7 @@ def _compute_and_store_diff(
     except Exception as e:
         analysis_status = "failed"
         analysis_error = str(e)
+        result.analyses_failed += 1
         logger.exception("AI analysis failed for %s", old.source_url)
 
     diff_doc = DiffDocument(

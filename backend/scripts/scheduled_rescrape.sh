@@ -16,18 +16,23 @@ log() { echo "$(date -u +%FT%TZ) scheduled_rescrape: $*"; }
 log "starting (pid=$$)"
 start_ts=$(date +%s)
 
-# Re-scrape everything and persist diffs. Any non-zero exit bubbles up
-# (set -e) so Railway's run status reflects the real outcome. Invoke the
-# image's venv python directly — `uv run` would re-sync (and pull dev
-# deps into) the environment on every cron run.
-python -m plaindr rescrape
+# Anything that goes wrong below makes the script exit non-zero at the end, so
+# Railway shows the run as failed. The steps after it still run: changes that
+# were saved before the problem should reach the live site.
+status=0
 
-# Tell the live backend to reload its in-memory store so fresh diffs
-# are visible immediately (otherwise they'd show up only on next boot).
-# Reload failure is non-fatal — the API will pick up the new data on
-# its next natural restart. Uses stdlib urllib because python:3.12-slim
-# ships no curl. The token is read from the environment (not argv) so it
-# never shows up in the process list.
+# Re-scrape everything and persist diffs. Invoke the image's venv python
+# directly — `uv run` would re-sync (and pull dev deps into) the environment
+# on every cron run.
+if ! python -m plaindr rescrape; then
+  log "ERROR: rescrape failed, see the messages above"
+  status=1
+fi
+
+# Tell the live backend to reload its in-memory store. Without this the live
+# site keeps showing the old policies until its next restart. Uses stdlib
+# urllib because python:3.12-slim ships no curl. The token is read from the
+# environment (not argv) so it never shows up in the process list.
 if [ -n "${BACKEND_URL:-}" ] && [ -n "${ADMIN_TOKEN:-}" ]; then
   log "pinging backend reload at ${BACKEND_URL%/}/api/store/reload"
   if reload_out=$(ADMIN_TOKEN="${ADMIN_TOKEN}" RELOAD_URL="${BACKEND_URL%/}/api/store/reload" python -c '
@@ -47,11 +52,14 @@ except Exception as exc:
 ' 2>&1); then
     log "backend reload ok: ${reload_out}"
   else
-    log "warning: backend reload failed (non-fatal): ${reload_out}"
+    log "ERROR: backend reload failed, the live site still shows the old data: ${reload_out}"
+    status=1
   fi
 else
-  log "skipping backend reload — BACKEND_URL / ADMIN_TOKEN not set"
+  log "ERROR: BACKEND_URL or ADMIN_TOKEN is empty, the live site still shows the old data"
+  status=1
 fi
 
 elapsed=$(( $(date +%s) - start_ts ))
-log "done in ${elapsed}s"
+log "done in ${elapsed}s (exit ${status})"
+exit "${status}"

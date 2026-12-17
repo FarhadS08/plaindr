@@ -15,8 +15,10 @@
 #        - ANTHROPIC_API_KEY (for AI diff analysis)
 #        - FIRECRAWL_API_KEY (for scraping)
 #      And two for the cache reload ping:
-#        - BACKEND_URL=https://ai-policy-whisperer.up.railway.app  (your API's public URL)
+#        - BACKEND_URL=<public URL of the plaindr-backend service, not of the website>
 #        - ADMIN_TOKEN=<same token the API service uses>
+#      The run is marked failed if either is empty. A shared variable can show
+#      up in the list and still be empty: check its value with the eye icon.
 #
 # Schedule cheatsheet (UTC):
 #   Weekly Sun 03:00  → "0 3 * * 0"
