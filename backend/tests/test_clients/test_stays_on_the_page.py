@@ -18,11 +18,14 @@ from plaindr.clients.firecrawl import FirecrawlClient
 from plaindr.clients.playwright import PlaywrightClient
 
 POLICY = """
-<header><button aria-expanded="false" onclick="location='/home'">Products</button></header>
+<header>
+  <button aria-expanded="false" onclick="location='/home'">Products</button>
+</header>
 <nav><a class="expand-menu" href="/home">Solutions</a></nav>
 <main>
   <h1>Terms of Service</h1><p>You keep your content.</p>
-  <button aria-expanded="false" aria-haspopup="menu" onclick="location='/home'">EN</button>
+  <button aria-expanded="false" aria-haspopup="menu"
+    onclick="location='/home'">EN</button>
   <a class="read-more" href="/home">Read more on our blog</a>
   <button aria-expanded="false"
     onclick="document.getElementById('more').hidden = false">Section 2</button>
@@ -31,7 +34,9 @@ POLICY = """
   <details open><summary>Section 4</summary><p>Fees are final.</p></details>
   %s
 </main>
-<footer><button aria-expanded="false" onclick="location='/home'">Manage cookies</button></footer>
+<footer>
+  <button aria-expanded="false" onclick="location='/home'">Manage cookies</button>
+</footer>
 """
 # A script that leaves the page in a way no rule about links can foresee.
 SNEAKY = """<div class="expand" onclick="location='/home'">More</div>"""

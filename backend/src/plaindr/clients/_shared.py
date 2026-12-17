@@ -37,8 +37,7 @@ EXPAND_SELECTORS = (
 # Opens collapsed policy text without leaving the page. Site menus, "manage
 # cookies" buttons and links to other pages match EXPAND_SELECTORS too, and
 # clicking those replaces the policy with whatever page they lead to.
-EXPAND_SCRIPT = (
-    """
+EXPAND_SCRIPT = """
 (function () {
   var siteParts = 'nav, header, footer, aside, dialog, [role="navigation"], '
     + '[role="banner"], [role="contentinfo"], [role="menu"], '
@@ -51,15 +50,13 @@ EXPAND_SCRIPT = (
     if (leadsAway(event.target)) event.preventDefault();
   }, true);
   document.querySelectorAll('details').forEach(function (el) { el.open = true; });
-  document.querySelectorAll("%s").forEach(function (el) {
+  document.querySelectorAll("SELECTORS").forEach(function (el) {
     if (el.closest(siteParts) || el.hasAttribute('aria-haspopup')) return;
     if (leadsAway(el)) return;
     try { el.click(); } catch (e) {}
   });
 })()
-"""
-    % EXPAND_SELECTORS
-).strip()
+""".strip().replace("SELECTORS", EXPAND_SELECTORS)
 
 
 def left_the_page(landed: str | None, ended: str | None) -> bool:
