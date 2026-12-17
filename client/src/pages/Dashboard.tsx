@@ -62,7 +62,7 @@ export default function DashboardPage() {
     const weekAgo = now - 7 * DAY_MS;
     const monthAgo = now - 30 * DAY_MS;
     let diffsThisWeek = 0;
-    let criticalThisMonth = 0;
+    let highRiskThisMonth = 0;
     const moversThisWeek = new Set<string>();
     for (const d of diffs) {
       const t = new Date(d.computed_at).getTime();
@@ -73,14 +73,14 @@ export default function DashboardPage() {
       if (t >= monthAgo) {
         const level = d.analysis?.risk_level;
         if (level === "critical" || level === "high") {
-          criticalThisMonth += 1;
+          highRiskThisMonth += 1;
         }
       }
     }
     return {
       diffsThisWeek,
       moversThisWeek: moversThisWeek.size,
-      criticalThisMonth,
+      highRiskThisMonth,
     };
   }, [diffs]);
 
@@ -110,9 +110,9 @@ export default function DashboardPage() {
             />
             <StatTile
               icon={Flame}
-              label="Critical · 30d"
-              value={loadingDiffs ? "—" : stats.criticalThisMonth}
-              tone={stats.criticalThisMonth > 0 ? "warn" : undefined}
+              label="High + critical · 30d"
+              value={loadingDiffs ? "—" : stats.highRiskThisMonth}
+              tone={stats.highRiskThisMonth > 0 ? "warn" : undefined}
             />
           </div>
         </header>
