@@ -79,6 +79,13 @@ def _run(
     return table, storage
 
 
+def _text(retention: str) -> str:
+    return (
+        "We collect your name and email address when you open an account. After "
+        f"you close it we keep your personal data for {retention}"
+    )
+
+
 def _row(rid: str, url: str, old: str, path: str) -> dict:
     return {
         "id": rid,
@@ -90,10 +97,10 @@ def _row(rid: str, url: str, old: str, path: str) -> dict:
 
 
 def test_cosmetic_drift_marked_unchanged():
-    old = "Retention: 30 days."
+    old = _text("30 days.")
     row = _row("row-cosmetic", "https://a.com/privacy", old, "owner-a/a.md")
     # Extra spaces + comma/period drift — different bytes, identical meaning.
-    new_raw = "Retention:  30  days,"
+    new_raw = _text(" 30  days,")
     table, _ = _run([row], {"owner-a/a.md": old}, {"https://a.com/privacy": new_raw})
 
     # Bytes differ so it enters the meaning-guard path, but the status must be
@@ -102,9 +109,9 @@ def test_cosmetic_drift_marked_unchanged():
 
 
 def test_real_change_marked_updated():
-    old = "Retention: 30 days."
+    old = _text("30 days.")
     row = _row("row-real", "https://b.com/privacy", old, "owner-b/b.md")
-    new_raw = "Retention: 90 days."  # real numeric change
+    new_raw = _text("90 days.")  # real numeric change
     table, storage = _run(
         [row], {"owner-b/b.md": old}, {"https://b.com/privacy": new_raw}
     )
@@ -115,7 +122,7 @@ def test_real_change_marked_updated():
 
 
 def test_identical_bytes_take_fast_unchanged_path():
-    old = "Retention: 30 days."
+    old = _text("30 days.")
     row = _row("row-same", "https://c.com/privacy", old, "owner-c/c.md")
     table, _ = _run([row], {"owner-c/c.md": old}, {"https://c.com/privacy": old})
 
@@ -125,9 +132,9 @@ def test_identical_bytes_take_fast_unchanged_path():
 
 
 def test_unreadable_old_copy_falls_back_to_changed():
-    old = "Retention: 30 days."
+    old = _text("30 days.")
     row = _row("row-blind", "https://d.com/privacy", old, "owner-d/d.md")
-    new_raw = "Retention:  30 days"  # cosmetic, but old copy is missing
+    new_raw = _text(" 30 days")  # cosmetic, but old copy is missing
 
     table = _FakeTable([row])
 

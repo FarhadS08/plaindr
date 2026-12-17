@@ -59,6 +59,7 @@ from plaindr.pipelines.inference.differ import (
     diff_to_unified_text,
 )
 from plaindr.utils.hashing import md5_hash, semantic_hash
+from plaindr.utils.similarity import same_document
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class PipelineResult:
     scrape_success: int = 0
     scrape_failed: int = 0
     content_rejected: int = 0
+    wrong_page: int = 0
     smart_escalations: int = 0
     smart_escalation_recovered: int = 0
     pdfs_extracted: int = 0
@@ -105,6 +107,11 @@ class PipelineResult:
         """
         if self.tasks_total and not self.scrape_success:
             return f"none of the {self.tasks_total} pages could be read"
+        if self.wrong_page > self.tasks_total / 2:
+            return (
+                f"{self.wrong_page} of {self.tasks_total} pages showed something "
+                "other than the saved policy"
+            )
         if self.diffs_computed and self.analyses_failed >= self.diffs_computed:
             return f"the AI analysis failed for all {self.diffs_computed} changes"
         return None
@@ -419,6 +426,16 @@ def _rescrape_user_policies(
                 )
                 old_content = None
 
+            if old_content is not None:
+                confirmed = _confirm_same_policy(scraper, url, old_content, cleaned)
+                if confirmed is None:
+                    table.mark_user_policy_status(
+                        row_id, "failed", error="The page now shows something else",
+                    )
+                    failed += 1
+                    continue
+                cleaned, new_hash = confirmed, md5_hash(confirmed)
+
             meaning_changed = (
                 old_content is None
                 or semantic_hash(old_content) != semantic_hash(cleaned)
@@ -669,6 +686,23 @@ def _rescrape_policy(
         )
         return
 
+    confirmed = _confirm_same_policy(
+        scraper, str(policy.source_url), policy.content, cleaned,
+    )
+    if confirmed is None:
+        result.wrong_page += 1
+        result.errors.append(
+            f"Kept the saved policy, the page shows something else: {policy.source_url}"
+        )
+        logger.warning(
+            "Kept the saved policy for %s: the page shows something else",
+            policy.source_url,
+        )
+        return
+    if confirmed != cleaned:
+        cleaned = confirmed
+        effective_date = extract_effective_date(cleaned)
+
     from plaindr.utils.hashing import md5_hash
 
     new_doc = policy.model_copy(
@@ -680,6 +714,49 @@ def _rescrape_policy(
     )
 
     _upsert_and_sync(new_doc, settings, storage, store, result)
+
+
+def _confirm_same_policy(
+    scraper: ScraperProtocol,
+    url: str,
+    saved: str,
+    cleaned: str,
+) -> str | None:
+    """Return the text to save for this policy, or None to keep the saved one.
+
+    Text with nothing in common with the saved policy is usually another page:
+    a click, a redirect or the AI agent went elsewhere. So read the page once
+    more, without clicks, and only replace the policy if that second reading
+    is the known policy, or agrees that all of it was rewritten.
+    """
+    if same_document(saved, cleaned):
+        return cleaned
+
+    again = _scrape_again(scraper, url)
+    if not validate_content(again, url).is_valid:
+        return None
+    if same_document(saved, again):
+        return again
+    if not same_document(cleaned, again):
+        return None
+
+    # Both readings agree. A removed policy often redirects to the homepage.
+    parts = urlparse(url)
+    if parts.path.strip("/"):
+        homepage = _scrape_again(scraper, f"{parts.scheme}://{parts.netloc}")
+        if same_document(homepage, cleaned):
+            return None
+    logger.info("Policy was rewritten completely: %s", url)
+    return cleaned
+
+
+def _scrape_again(scraper: ScraperProtocol, url: str) -> str:
+    """Read a page without clicking anything; empty if that fails."""
+    try:
+        return clean_markdown(scraper.scrape(url))
+    except Exception:
+        logger.warning("Second reading failed for %s", url, exc_info=True)
+        return ""
 
 
 def _upsert_and_sync(
