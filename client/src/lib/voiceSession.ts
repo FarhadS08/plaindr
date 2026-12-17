@@ -36,6 +36,8 @@ export class VoiceSession {
   private stopped = false;
   private speaking = false;
   private pendingLookups = 0;
+  /** A lookup is done, but the agent hasn't started its answer. */
+  private awaitingAnswer = false;
 
   constructor(private readonly options: VoiceSessionOptions) {}
 
@@ -52,11 +54,19 @@ export class VoiceSession {
         },
         onMessage: ({ source, message }) => {
           if (this.stopped) return;
-          if (source === "user") this.options.onUserText(message);
-          else this.options.onAssistantText(message);
+          if (source === "user") {
+            // Silence arrives as "...", which isn't a question.
+            if (/^[.…\s]*$/.test(message)) return;
+            if (this.awaitingAnswer) {
+              this.awaitingAnswer = false;
+              this.publishStatus();
+            }
+            this.options.onUserText(message);
+          } else this.options.onAssistantText(message);
         },
         onModeChange: ({ mode }) => {
           this.speaking = mode === "speaking";
+          if (this.speaking) this.awaitingAnswer = false;
           this.publishStatus();
         },
         onDisconnect: details => {
@@ -99,6 +109,8 @@ export class VoiceSession {
       return LOOKUP_FAILED;
     } finally {
       this.pendingLookups -= 1;
+      // Mid-sentence, the answer may follow without a new "speaking" event.
+      this.awaitingAnswer = !this.speaking;
       this.publishStatus();
     }
   }
@@ -107,7 +119,9 @@ export class VoiceSession {
     if (this.stopped) return;
     // The agent may say "let me check" while a lookup runs.
     if (this.speaking) this.options.onStatus("speaking");
-    else this.options.onStatus(this.pendingLookups ? "thinking" : "listening");
+    else if (this.pendingLookups || this.awaitingAnswer)
+      this.options.onStatus("thinking");
+    else this.options.onStatus("listening");
   }
 }
 

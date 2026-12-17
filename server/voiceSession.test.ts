@@ -103,6 +103,12 @@ describe("talking", () => {
     expect(events).toEqual(["user:Hi", "assistant:Hello"]);
   });
 
+  it("ignores the dots ElevenLabs sends when the user stays silent", async () => {
+    const { options } = await connect();
+    options.onMessage!({ source: "user", role: "user", message: "..." });
+    expect(events).toEqual([]);
+  });
+
   it("follows the agent between speaking and listening", async () => {
     const { options } = await connect();
     options.onModeChange!({ mode: "speaking" });
@@ -119,11 +125,31 @@ describe("looking up policies", () => {
     expect(api.lookUpPolicy).toHaveBeenCalledWith("Retention?", "org-1");
   });
 
-  it("shows thinking while it waits, then returns to listening", async () => {
+  it("shows thinking until the agent starts its answer", async () => {
     vi.mocked(api.lookUpPolicy).mockResolvedValue("Thirty days.");
     const { options } = await connect();
     await lookUp(options, "Retention?");
-    expect(events).toEqual(["status:thinking", "status:listening"]);
+    expect(events.at(-1)).toBe("status:thinking");
+    options.onModeChange!({ mode: "speaking" });
+    options.onModeChange!({ mode: "listening" });
+    expect(events.slice(-2)).toEqual(["status:speaking", "status:listening"]);
+  });
+
+  it("goes back to listening if the user speaks before the answer", async () => {
+    vi.mocked(api.lookUpPolicy).mockResolvedValue("Thirty days.");
+    const { options } = await connect();
+    await lookUp(options, "Retention?");
+    options.onMessage!({ source: "user", role: "user", message: "Never mind" });
+    expect(events.slice(-2)).toEqual(["status:listening", "user:Never mind"]);
+  });
+
+  it("does not get stuck thinking when the agent talks through a lookup", async () => {
+    vi.mocked(api.lookUpPolicy).mockResolvedValue("Thirty days.");
+    const { options } = await connect();
+    options.onModeChange!({ mode: "speaking" });
+    await lookUp(options, "Retention?");
+    options.onModeChange!({ mode: "listening" });
+    expect(events.at(-1)).toBe("status:listening");
   });
 
   it("gives the agent something safe to say when it fails", async () => {
