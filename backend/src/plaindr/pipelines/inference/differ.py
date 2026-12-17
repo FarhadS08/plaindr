@@ -12,10 +12,9 @@ from typing import Literal, NamedTuple
 
 from plaindr.utils.hashing import normalize_for_meaning
 
-# Hunks shorter than this (after stripping whitespace) are eligible for
-# the permutation check. Above this, two strings with the same character
-# multiset are almost certainly a real rewrite rather than scraper noise.
-_PERMUTATION_MAX_CHARS = 60
+# Only changes shorter than this can be two neighbouring buttons that the
+# scraper joined the other way round.
+_BUTTONS_MAX_CHARS = 60
 
 # A longer line that also exists on the other side was only moved. Shorter
 # ones ("30 days") can stand in several places and mean different things.
@@ -227,20 +226,21 @@ def _is_moved(line: _Line, other_side: set[str]) -> bool:
 
 
 def _is_same_wording(removed: list[_Line], added: list[_Line]) -> bool:
-    """True if a change only re-wraps lines or shuffles button labels.
+    """True if a change only re-wraps lines or swaps two button labels.
 
     Scrapers join neighbouring buttons in varying order (`OKManage
-    preferences` vs `Manage preferencesOK`). With digits in it, the same
-    shuffle is a real change: `12 months` vs `21 months`.
+    preferences` vs `Manage preferencesOK`). Having the same letters is not
+    enough: `Customer indemnifies Provider` has those of the reverse, and
+    `12 months` those of `21 months`.
     """
     old = "".join(line.wording for line in removed)
     new = "".join(line.wording for line in added)
     if old == new:
         return True
     return (
-        len(old) <= _PERMUTATION_MAX_CHARS
+        len(old) == len(new) <= _BUTTONS_MAX_CHARS
         and not any(char.isdigit() for char in old)
-        and sorted(old) == sorted(new)
+        and new in old + old
     )
 
 

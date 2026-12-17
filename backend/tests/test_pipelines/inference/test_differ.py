@@ -361,6 +361,49 @@ class TestRealChangesSurvive:
         )
 
 
+class TestTinyEdits:
+    """One character can be nothing, or can be ten times the fee."""
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("We may keep it, for 30 days.", "We may keep it for 30 days"),
+            ("We keep it for 30 days.", "We  keep it for 30\u00a0days ."),
+            ("We don't \"sell\" data.", "We don\u2019t \u201csell\u201d data."),
+            ("- Third-party data", "* **Third party** data"),
+            ("The limit is $1,000,000.", "The limit is $ 1000000."),
+            ("Ages 13 - 17, a 5 % fee", "Ages 13-17, a 5% fee"),
+            ("See section 2.1. It applies.", "See section **2.1** It applies."),
+            ("We keep it<br>for 30 days.", "We keep it for 30 days."),
+            ('Read <a href="/a">the terms</a>.', "Read the terms."),
+        ],
+    )
+    def test_layout_and_punctuation_are_ignored(self, old: str, new: str) -> None:
+        assert compute_diff(f"{POLICY}\n\n{old}", f"{POLICY}\n\n{new}") == []
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("A fee of 2.5% applies.", "A fee of 25% applies."),
+            ("A fee of 2,5% applies.", "A fee of 25% applies."),
+            ("A fee of 5% applies.", "A fee of 5 applies."),
+            ("We answer in 3-5 days.", "We answer in 35 days."),
+            ("We answer in 3 - 5 days.", "We answer in 35 days."),
+            ("You pay $10 a month.", "You pay 10 a month."),
+            ("Support is there 24/7.", "Support is there 247."),
+            ("Not for users <18.", "Not for users >18."),
+            ("Not for users < 18.", "Not for users 18."),
+            ("Write to <a@x.com> now.", "Write to <b@x.com> now."),
+            ("If x < 5 we share, if y > 5 not.", "If x < 5 we sell, if y > 5 not."),
+            ("Customer indemnifies Provider.", "Provider indemnifies Customer."),
+            ("We keep logs for three months.", "We keep logs for there months."),
+            ("<We share\n\nyour data> here", "<We sell\n\nyour data> here"),
+        ],
+    )
+    def test_edits_that_carry_meaning_are_not(self, old: str, new: str) -> None:
+        assert _changed(f"{POLICY}\n\n{old}", f"{POLICY}\n\n{new}") != ([], [])
+
+
 @pytest.mark.parametrize(
     "hostile",
     [
@@ -371,8 +414,15 @@ class TestRealChangesSurvive:
         "](" * 25_000,
         "[a" + "\\" * 50_000 + "b](c)",
         "yes\nno\n" * 7000,
+        "<a b=" * 20_000,
+        "<a" + " " * 50_000 + "1",
+        "1" + " " * 50_000 + "a",
+        "$ " * 25_000,
     ],
-    ids=["nested", "nested-long", "images", "image-urls", "urls", "slashes", "lines"],
+    ids=[
+        "nested", "nested-long", "images", "image-urls", "urls", "slashes", "lines",
+        "tags", "open-tag", "spaces", "signs",
+    ],
 )
 def test_a_hostile_page_cannot_freeze_the_server(hostile: str) -> None:
     """Anyone can submit a page, and each of these took seconds to forever."""

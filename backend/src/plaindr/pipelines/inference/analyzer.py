@@ -30,10 +30,13 @@ policy_changed: first decide whether the policy itself changed.
 - false: every difference is page furniture or presentation, such as menus, \
 cookie banners, sign-up or feedback forms, chat widgets, promotions, image \
 captions, related-article lists, headings that only appear or disappear as \
-part of the page layout, formatting, or a new "last updated" date.
-- true: any wording of the policy was added, removed or altered, however \
-small, including dates it takes effect, lists, tables, contact details and \
-links to other terms that apply. Also true if you are not sure.
+part of the page layout, formatting, or a new "last updated" date. Also \
+false if the words are the same and only their spelling differs: a typo \
+made or corrected, "&" for "and", British for American spelling.
+- true: any word or number of the policy was added, removed or replaced by \
+another, however small, including dates it takes effect, lists, tables, \
+contact details and links to other terms that apply. Also true if you are \
+not sure, or if a typo makes a different word ("now" and "not").
 If it is false, say so in one sentence in summary, leave key_changes empty \
 and set risk_level to low.
 
