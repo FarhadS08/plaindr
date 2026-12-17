@@ -9,7 +9,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Company, DiffDocument } from "@/lib/api";
-import { riskTone, type RiskLevel } from "./diff-helpers";
+import {
+  riskOf,
+  riskTone,
+  type RiskLevel,
+  type RiskRating,
+} from "./diff-helpers";
 import { cn } from "@/lib/utils";
 
 /* ─────────────────────────────────────────────────────────────
@@ -156,34 +161,45 @@ function conceptsForDiff(diff: DiffDocument): Concept[] {
 type PulsePoint = {
   key: string; // YYYY-MM-DD
   count: number;
-  topRisk: RiskLevel | null;
+  notAnalyzed: number;
+  topRisk: RiskRating | null;
 };
+
+/**
+ * Lowest to highest. "Not analyzed" sits just above low, so a day is only
+ * drawn as low when every one of its changes was rated low, while a known
+ * medium or higher still shows.
+ */
+const PULSE_RISK_ORDER: RiskRating[] = [
+  "low",
+  "not_analyzed",
+  "medium",
+  "high",
+  "critical",
+];
 
 export function PulseChart({ diffs }: { diffs: DiffDocument[] }) {
   const [, setLocation] = useLocation();
   const points = useMemo<PulsePoint[]>(() => {
     const days = lastNDayKeys(30);
-    const byDay = new Map<string, { count: number; topRisk: RiskLevel | null }>();
-    for (const day of days) byDay.set(day, { count: 0, topRisk: null });
+    const byDay = new Map<string, PulsePoint>(
+      days.map(key => [key, { key, count: 0, notAnalyzed: 0, topRisk: null }]),
+    );
 
-    const RISK_ORDER: RiskLevel[] = ["low", "medium", "high", "critical"];
-    const rank = (r: RiskLevel | null | undefined) =>
-      r ? RISK_ORDER.indexOf(r) : -1;
+    const rank = (r: RiskRating | null) =>
+      r ? PULSE_RISK_ORDER.indexOf(r) : -1;
 
     for (const d of diffs) {
       const day = dayKey(d.computed_at);
       const bucket = byDay.get(day);
       if (!bucket) continue;
       bucket.count += 1;
-      const diffRisk = (d.analysis?.risk_level as RiskLevel | undefined) ?? "low";
-      if (rank(diffRisk) > rank(bucket.topRisk)) bucket.topRisk = diffRisk;
+      const risk = riskOf(d);
+      if (risk === "not_analyzed") bucket.notAnalyzed += 1;
+      if (rank(risk) > rank(bucket.topRisk)) bucket.topRisk = risk;
     }
 
-    return days.map(key => ({
-      key,
-      count: byDay.get(key)?.count ?? 0,
-      topRisk: byDay.get(key)?.topRisk ?? null,
-    }));
+    return Array.from(byDay.values());
   }, [diffs]);
 
   const maxCount = Math.max(1, ...points.map(p => p.count));
@@ -208,9 +224,11 @@ export function PulseChart({ diffs }: { diffs: DiffDocument[] }) {
 
       <div className="flex items-end gap-[2px] h-24">
         {points.map(p => {
-          const tone = p.count === 0 ? null : riskTone(p.topRisk ?? "low");
+          const tone = p.topRisk && riskTone(p.topRisk);
           const heightPct = p.count === 0 ? 3 : 10 + (p.count / maxCount) * 90;
-          const label = `${p.count} diff${p.count === 1 ? "" : "s"} on ${p.key}`;
+          const label =
+            `${p.count} diff${p.count === 1 ? "" : "s"} on ${p.key}` +
+            (p.notAnalyzed > 0 ? `, ${p.notAnalyzed} not analyzed` : "");
           return (
             <button
               key={p.key}
@@ -259,7 +277,8 @@ export function RiskLedger({ diffs }: { diffs: DiffDocument[] }) {
   const [, setLocation] = useLocation();
   const now = Date.now();
   const counts = useMemo(() => {
-    const out: Record<RiskLevel, number> = {
+    const out: Record<RiskRating, number> = {
+      not_analyzed: 0,
       critical: 0,
       high: 0,
       medium: 0,
@@ -268,11 +287,12 @@ export function RiskLedger({ diffs }: { diffs: DiffDocument[] }) {
     for (const d of diffs) {
       const t = new Date(d.computed_at).getTime();
       if (now - t > 30 * DAY_MS) continue;
-      const level = (d.analysis?.risk_level as RiskLevel | undefined) ?? "low";
-      out[level] = (out[level] ?? 0) + 1;
+      out[riskOf(d)] += 1;
     }
     return out;
   }, [diffs, now]);
+  const notAnalyzed = counts.not_analyzed;
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
 
   return (
     <section>
@@ -308,6 +328,23 @@ export function RiskLedger({ diffs }: { diffs: DiffDocument[] }) {
           );
         })}
       </div>
+      {notAnalyzed > 0 && (
+        <div className="mt-2 flex items-center gap-3 rounded-lg border border-dashed border-border px-3 py-2">
+          <span
+            className={cn(
+              "h-1.5 w-1.5 rounded-full shrink-0",
+              riskTone("not_analyzed").dot,
+            )}
+          />
+          <p className="text-[12px] text-muted-foreground">
+            <span className="font-medium text-foreground">
+              {notAnalyzed} of {total} change{total === 1 ? "" : "s"} not
+              analyzed
+            </span>
+            . Risk unknown, so not counted above.
+          </p>
+        </div>
+      )}
     </section>
   );
 }
@@ -507,9 +544,7 @@ function ConceptDiffItem({
   companyName: string;
 }) {
   const [, setLocation] = useLocation();
-  const tone = riskTone(
-    (diff.analysis?.risk_level as RiskLevel | undefined) ?? "low",
-  );
+  const tone = riskTone(riskOf(diff));
   const headline =
     diff.analysis?.summary?.trim() ||
     `${diff.stats.lines_added}+/${diff.stats.lines_removed}-`;

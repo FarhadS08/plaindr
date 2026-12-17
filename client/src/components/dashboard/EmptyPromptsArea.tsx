@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { api, type Company, type DiffDocument } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { formatRelativeTime, riskTone } from "./diff-helpers";
+import { formatRelativeTime, riskOf, riskTone } from "./diff-helpers";
 import {
   Popover,
   PopoverContent,
@@ -102,8 +102,7 @@ function PulseRow({
   companyName: string;
   onPick: (prompt: string) => void;
 }) {
-  const risk = diff.analysis?.risk_level ?? "low";
-  const tone = riskTone(risk);
+  const tone = riskTone(riskOf(diff));
   const headline = diff.analysis?.summary
     ? truncate(diff.analysis.summary, 90)
     : `${diff.stats.lines_added} additions, ${diff.stats.lines_removed} removals`;
@@ -115,7 +114,10 @@ function PulseRow({
       onClick={() => onPick(prompt)}
       className="w-full flex items-start gap-3 px-3 py-2.5 text-left hover:bg-accent/40 transition-colors group"
     >
-      <span className={cn("h-1.5 w-1.5 rounded-full mt-1.5 shrink-0", tone.dot)} />
+      <span
+        title={`Risk: ${tone.label}`}
+        className={cn("h-1.5 w-1.5 rounded-full mt-1.5 shrink-0", tone.dot)}
+      />
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-2">
           <span className="text-[12.5px] font-medium truncate">

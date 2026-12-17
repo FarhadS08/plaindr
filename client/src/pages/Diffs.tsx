@@ -7,7 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, type DiffDocument } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { riskTone } from "@/components/dashboard/diff-helpers";
+import {
+  riskOf,
+  riskTone,
+  type RiskLevel,
+} from "@/components/dashboard/diff-helpers";
 import { Activity, ArrowLeft, GitCommitHorizontal } from "lucide-react";
 
 /* ─────────────────────────────────────────────────────────────
@@ -18,7 +22,6 @@ import { Activity, ArrowLeft, GitCommitHorizontal } from "lucide-react";
  * When no filter is set, shows all recent diffs as a plain feed.
  * ───────────────────────────────────────────────────────────── */
 
-type RiskLevel = "low" | "medium" | "high" | "critical";
 const VALID_RISKS: RiskLevel[] = ["low", "medium", "high", "critical"];
 
 export default function DiffsPage() {
@@ -63,7 +66,12 @@ export default function DiffsPage() {
         {isLoading ? (
           <SkeletonList />
         ) : filtered.length === 0 ? (
-          <EmptyState date={date} risk={risk} hasFilter={hasFilter} />
+          <EmptyState
+            date={date}
+            risk={risk}
+            hasFilter={hasFilter}
+            diffs={diffs}
+          />
         ) : (
           <div className="space-y-2">
             {filtered.map((d, i) => (
@@ -105,7 +113,7 @@ function filterDiffs(
   if (!date && !risk) return diffs;
   return diffs.filter(d => {
     if (date && dayKey(d.computed_at) !== date) return false;
-    if (risk && (d.analysis?.risk_level ?? "low") !== risk) return false;
+    if (risk && riskOf(d) !== risk) return false;
     return true;
   });
 }
@@ -147,7 +155,7 @@ function Header({
         <p className="text-[12.5px] text-muted-foreground mt-1.5 font-mono">
           {hasFilter
             ? `${filteredCount} of ${totalCount} diff${totalCount === 1 ? "" : "s"}`
-            : `${totalCount} diff${totalCount === 1 ? "" : "s"} · last 90 days`}
+            : `Latest ${totalCount} diff${totalCount === 1 ? "" : "s"}`}
         </p>
       </div>
       {hasFilter && (
@@ -197,16 +205,26 @@ function formatFriendlyDate(key: string): string {
   return `Diffs on ${date.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}`;
 }
 
+/** Says how much of "none" is really "unknown". */
+function noneAtThisRisk(diffs: DiffDocument[]): string {
+  const missing = diffs.filter(d => riskOf(d) === "not_analyzed").length;
+  const none = `None of the latest ${diffs.length} changes has this rating.`;
+  if (missing === 0) return none;
+  return `${none} ${missing} ${missing === 1 ? "is" : "are"} not analyzed.`;
+}
+
 /* ── empty + skeleton ─────────────────────────────────────── */
 
 function EmptyState({
   date,
   risk,
   hasFilter,
+  diffs,
 }: {
   date: string | null;
   risk: RiskLevel | null;
   hasFilter: boolean;
+  diffs: DiffDocument[];
 }) {
   return (
     <div className="rounded-lg border border-dashed border-border bg-muted/20 py-16 text-center">
@@ -216,7 +234,7 @@ function EmptyState({
         {date
           ? "Nothing changed on this day."
           : risk
-          ? "No changes at this risk level in the last 90 days."
+          ? noneAtThisRisk(diffs)
           : "The weekly cron hasn't found any changes yet."}
       </p>
       {hasFilter && (

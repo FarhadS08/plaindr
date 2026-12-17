@@ -4,9 +4,11 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import type { DiffAnalysis, DiffDocument } from "@/lib/api";
 import {
   changeTypeTone,
+  riskOf,
   riskTone,
   severityTone,
   diffFallbackSummary,
+  type RiskRating,
 } from "./diff-helpers";
 import { AlertTriangle, Loader2, ShieldCheck, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -33,7 +35,7 @@ export function AnalysisPanel({ diff, className }: AnalysisPanelProps) {
             AI analysis
           </span>
         </div>
-        <RiskPill level={analysis?.risk_level} />
+        <RiskPill rating={riskOf(diff)} />
       </div>
 
       <ScrollArea className="flex-1">
@@ -104,8 +106,8 @@ function Section({
   );
 }
 
-function RiskPill({ level }: { level: DiffAnalysis["risk_level"] | undefined }) {
-  const tone = riskTone(level);
+function RiskPill({ rating }: { rating: RiskRating }) {
+  const tone = riskTone(rating);
   return (
     <Badge
       variant="outline"
@@ -115,7 +117,7 @@ function RiskPill({ level }: { level: DiffAnalysis["risk_level"] | undefined }) 
       )}
     >
       <span className={cn("h-1.5 w-1.5 rounded-full", tone.dot)} />
-      {tone.label} risk
+      {rating === "not_analyzed" ? tone.label : `${tone.label} risk`}
     </Badge>
   );
 }

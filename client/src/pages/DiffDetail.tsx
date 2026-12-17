@@ -14,6 +14,7 @@ import {
   formatAbsoluteDate,
   formatRelativeTime,
   hostFromUrl,
+  riskOf,
   riskTone,
 } from "@/components/dashboard/diff-helpers";
 import { ArrowRight, ExternalLink, FileText } from "lucide-react";
@@ -35,7 +36,7 @@ export default function DiffDetailPage() {
     enabled: !!diff?.author_id,
   });
 
-  const tone = riskTone(diff?.analysis?.risk_level);
+  const tone = riskTone(riskOf(diff));
 
   return (
     <DashboardShell
