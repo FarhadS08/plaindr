@@ -20,10 +20,11 @@ from plaindr.utils.storage_path import is_owned_storage_path
 
 logger = logging.getLogger(__name__)
 
-_ANSWER_MODEL = "claude-sonnet-4-20250514"
+_ANSWER_MODEL = "claude-sonnet-5-5"
 _VOICE_MODEL = "claude-haiku-4-5-20251001"
 _VOICE_MAX_SOURCES = 4
 _VOICE_MAX_TOKENS = 400
+_DECLINED = "I can't answer that question."
 # Hard cap on policies sent to the text LLM to stay under Anthropic's
 # per-minute input token limits (30K TPM on default tier).
 _TEXT_MAX_SOURCES = 8
@@ -1025,12 +1026,23 @@ def _cached_system() -> list[dict]:
     ]
 
 
+def _thinking_off(model: str) -> dict:
+    """Keep the answer model from thinking first.
+
+    Thinking would delay the answer and use up its token limit. The voice
+    model doesn't think by default and rejects this setting.
+    """
+    if model == _ANSWER_MODEL:
+        return {"thinking": {"type": "between_tools"}}
+    return {}
+
+
 def _generate_answer(
     prompt: str,
     settings: Settings,
     *,
     model: str = _ANSWER_MODEL,
-    max_tokens: int = 2048,
+    max_tokens: int = 3072,
 ) -> str:
     """Generate an answer using Anthropic Claude with prompt caching."""
     client = _anthropic_client(
@@ -1041,8 +1053,11 @@ def _generate_answer(
         max_tokens=max_tokens,
         system=_cached_system(),
         messages=[{"role": "user", "content": prompt}],
+        **_thinking_off(model),
     )
-    return response.content[0].text
+    if response.stop_reason == "refusal":
+        return _DECLINED
+    return "".join(b.text for b in response.content if b.type == "text")
 
 
 def _stream_answer(
@@ -1050,7 +1065,7 @@ def _stream_answer(
     settings: Settings,
     *,
     model: str = _ANSWER_MODEL,
-    max_tokens: int = 2048,
+    max_tokens: int = 3072,
 ) -> Iterator[str]:
     """Stream answer tokens using Anthropic Claude with prompt caching."""
     client = _anthropic_client(
@@ -1061,5 +1076,8 @@ def _stream_answer(
         max_tokens=max_tokens,
         system=_cached_system(),
         messages=[{"role": "user", "content": prompt}],
+        **_thinking_off(model),
     ) as stream:
         yield from stream.text_stream
+        if stream.get_final_message().stop_reason == "refusal":
+            yield _DECLINED
