@@ -11,6 +11,7 @@ import { Router } from "wouter";
 import { describe, expect, it, vi } from "vitest";
 import type { Company, DiffDocument } from "@/lib/api";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import DashboardPage from "@/pages/Dashboard";
 import DiffsPage from "@/pages/Diffs";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { AppSidebar } from "./AppSidebar";
@@ -25,6 +26,7 @@ vi.mock("@/lib/trpc", () => ({
   trpc: {
     useUtils: () => ({}),
     organizations: { getActive: { useQuery: () => ({ data: null }) } },
+    profiles: { get: { useQuery: () => ({ data: undefined, isLoading: true }) } },
     watchlist: {
       list: { useQuery: () => ({ data: [{ company_id: "acme" }] }) },
       add: { useMutation: () => ({}) },
@@ -226,6 +228,22 @@ describe("markers for a single change", () => {
     const html = show(change("low"));
     expect(html).toContain(LOW_DOT);
     expect(html).not.toContain("Not analyzed");
+  });
+});
+
+describe("Overview page", () => {
+  it("names both ratings that its risk tile counts", () => {
+    const diffs = [
+      change("critical"),
+      change("high"),
+      change("medium"),
+      change(null),
+      change("high", 45),
+    ];
+    const html = render(<DashboardPage />, {
+      data: { "overview-diffs": diffs, companies: [acme], "watchlist-companies": [acme] },
+    });
+    expect(textOf(html)).toContain("High + critical · 30d 2");
   });
 });
 
