@@ -816,14 +816,20 @@ def _upsert_and_sync(
             existing, new_version, company_slug, filename, settings, storage, store,
             result, precomputed_hunks=hunks,
         ):
-            _archive_old_version(existing, company_slug, filename, storage)
+            _archive_old_version(
+                existing, f"v{existing.version}.md", company_slug, filename, storage,
+            )
             result.policies_changed += 1
             result.diffs_computed += 1
             doc = new_version
         else:
             # Keep the new copy, so the same difference isn't analysed (and
             # paid for) again next week, but don't call it a new version.
-            logger.info("Only the page around it changed: %s", doc.source_url)
+            # Archive the old one all the same, in case the analysis is wrong.
+            _archive_old_version(
+                existing, f"v{existing.version}-{existing.id[:8]}.md",
+                company_slug, filename, storage,
+            )
             result.policies_unchanged += 1
             result.cosmetic_changes += 1
             doc = doc.model_copy(update={"version": existing.version})
@@ -842,13 +848,13 @@ def _upsert_and_sync(
 
 def _archive_old_version(
     old: PolicyDocument,
+    archive_filename: str,
     company_slug: str,
     filename: str,
     storage: SupabaseStorageClient,
 ) -> None:
     """Upload the old policy version to the archive bucket."""
     policy_name = filename.removesuffix(".md")
-    archive_filename = f"v{old.version}.md"
     try:
         storage.upload_archive(company_slug, policy_name, archive_filename, old.content)
     except Exception as e:
@@ -907,6 +913,10 @@ def _compute_and_store_diff(
         logger.exception("AI analysis failed for %s", old.source_url)
 
     if analysis is not None and not analysis.policy_changed:
+        logger.info(
+            "Only the page around it changed: %s (%s)",
+            old.source_url, analysis.summary,
+        )
         return False
 
     diff_doc = DiffDocument(

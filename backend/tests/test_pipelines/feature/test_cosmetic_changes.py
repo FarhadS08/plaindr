@@ -40,12 +40,19 @@ def _analysis(policy_changed: bool) -> PolicyChangeAnalysis:
 
 def test_cosmetic_change_refreshes_the_copy_without_a_new_version() -> None:
     storage, store, result = _save(_analysis(policy_changed=False))
-    storage.upload_archive.assert_not_called()
     store.register_policy.assert_called_once()
     copy = store.register_policy.call_args.args[0]
     assert (copy.content, copy.version) == (NEW, 3)
     assert (result.policies_unchanged, result.policies_changed) == (1, 0)
     assert result.diffs_computed == 0
+
+
+def test_the_text_before_a_cosmetic_change_is_kept() -> None:
+    """Claude may be wrong, or talked into it by the page: nothing may be lost."""
+    storage, _, _ = _save(_analysis(policy_changed=False))
+    storage.upload_archive.assert_called_once_with(
+        "acme", "terms", f"v3-{'0' * 8}.md", OLD
+    )
 
 
 @pytest.mark.parametrize("analysis", [_analysis(True), RuntimeError("no answer")])
