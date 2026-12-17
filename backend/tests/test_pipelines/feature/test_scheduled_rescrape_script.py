@@ -22,14 +22,17 @@ def run_script(tmp_path: Path):
     fake.chmod(0o755)
 
     def _run(
-        rescrape: int = 0, reload: int = 0, backend_url: str = "https://api.test/"
+        rescrape: int = 0,
+        reload: int = 0,
+        backend_url: str = "https://api.test/",
+        admin_token: str = "test-token",
     ) -> subprocess.CompletedProcess[str]:
         env = {
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
             "RESCRAPE_EXIT": str(rescrape),
             "RELOAD_EXIT": str(reload),
             "BACKEND_URL": backend_url,
-            "ADMIN_TOKEN": "test-token",
+            "ADMIN_TOKEN": admin_token,
         }
         return subprocess.run(
             ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30
@@ -54,8 +57,18 @@ def test_failed_refresh_is_red(run_script) -> None:
     assert run_script(reload=1).returncode != 0
 
 
-def test_missing_backend_address_is_red(run_script) -> None:
-    out = run_script(backend_url="")
+@pytest.mark.parametrize(
+    ("missing", "named", "not_named"),
+    [
+        ({"backend_url": ""}, "BACKEND_URL", "ADMIN_TOKEN"),
+        ({"admin_token": ""}, "ADMIN_TOKEN", "BACKEND_URL"),
+    ],
+)
+def test_missing_setting_is_red_and_named(
+    run_script, missing: dict[str, str], named: str, not_named: str
+) -> None:
+    out = run_script(**missing)
     assert out.returncode != 0
-    assert "BACKEND_URL" in out.stdout
+    assert named in out.stdout
+    assert not_named not in out.stdout
     assert "test-token" not in out.stdout + out.stderr

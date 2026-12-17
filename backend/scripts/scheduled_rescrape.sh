@@ -34,7 +34,11 @@ fi
 # urllib because python:3.12-slim ships no curl. The token is read from the
 # environment (not argv) so it never shows up in the process list.
 # The backend answers only after reading every file again, which takes minutes.
-if [ -n "${BACKEND_URL:-}" ] && [ -n "${ADMIN_TOKEN:-}" ]; then
+missing=""
+for name in BACKEND_URL ADMIN_TOKEN; do
+  [ -n "${!name:-}" ] || missing="${missing} ${name}"
+done
+if [ -z "${missing}" ]; then
   log "pinging backend reload at ${BACKEND_URL%/}/api/store/reload"
   if reload_out=$(ADMIN_TOKEN="${ADMIN_TOKEN}" RELOAD_URL="${BACKEND_URL%/}/api/store/reload" python -c '
 import os, sys, urllib.request
@@ -57,7 +61,7 @@ except Exception as exc:
     status=1
   fi
 else
-  log "ERROR: BACKEND_URL or ADMIN_TOKEN is empty, the live site still shows the old data"
+  log "ERROR: empty setting:${missing}. The live site still shows the old data"
   status=1
 fi
 
