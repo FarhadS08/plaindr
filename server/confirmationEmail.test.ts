@@ -31,6 +31,11 @@ describe("sign-up confirmation email", () => {
     );
   });
 
+  it("keeps the name readable in dark mode when images are blocked", () => {
+    expect(html).toMatch(/<img [^>]*class="logo"[^>]* alt="Plaindr"/);
+    expect(html).toContain(".logo { color: #EDEEF5 !important; }");
+  });
+
   it("loads its images from the website, where they exist", () => {
     const images = [...html.matchAll(/ (?:src|srcset)="([^"]*)"/g)].map(m => m[1]);
     expect(images).toHaveLength(2); // the logo, for light and for dark mode
