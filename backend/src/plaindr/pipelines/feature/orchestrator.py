@@ -777,6 +777,10 @@ def _upsert_and_sync(
     company_name = store.get_company_name(doc.author_id) or doc.title
     company_slug = _slugify(company_name)
     filename = _policy_filename(doc.policy_type, str(doc.source_url))
+    if existing is not None and existing.storage_path:
+        # Go back to the same file: the names of two pages can be equal
+        # (/terms/en and /privacy/en), and then one would replace the other.
+        company_slug, filename = existing.storage_path.split("/", 1)
 
     if existing is not None:
         # Same content hash means nothing changed
@@ -840,7 +844,9 @@ def _upsert_and_sync(
     md_content = _build_policy_markdown(doc, company_name)
     try:
         storage.upload_policy(company_slug, filename, md_content)
-        store.register_policy(doc)
+        store.register_policy(
+            doc.model_copy(update={"storage_path": f"{company_slug}/{filename}"})
+        )
     except Exception as e:
         result.errors.append(f"Storage upload failed {doc.source_url}: {e}")
         logger.exception("Storage upload failed for %s", doc.source_url)

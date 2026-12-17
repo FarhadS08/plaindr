@@ -8,6 +8,7 @@ from plaindr.pipelines.feature.refiner import (
     build_policy_document,
     clean_markdown,
     is_duplicate,
+    tidy_markdown,
 )
 from plaindr.utils.hashing import md5_hash
 
@@ -83,6 +84,37 @@ class TestCleanMarkdown:
         raw = "# Title\n\nParagraph one.\n\nParagraph two."
         cleaned = clean_markdown(raw)
         assert "\n\n" in cleaned
+
+    def test_keeps_a_clause_that_says_by_continuing(self):
+        """Near the end of a page this is a clause, not a cookie banner."""
+        clause = (
+            "Changes to these Terms. By continuing to use the Service after "
+            "the changes take effect, you agree to the new Terms."
+        )
+        assert clause in clean_markdown(f"# Terms\n\nIntro.\n\n{clause}")
+
+    def test_strips_a_cookie_banner_that_says_by_continuing(self):
+        raw = "By continuing, you agree to our use of cookies.\n\n# Policy\n\nText."
+        assert "continuing" not in clean_markdown(raw)
+
+    def test_keeps_a_clause_with_a_long_word_in_its_link(self):
+        """A run of 30+ letters is a language picker, unless it's in a URL."""
+        clause = (
+            "To learn more, see "
+            "[where we store data](https://a.example/wherewestoreandprocesspersonaldata)."
+        )
+        assert clause in clean_markdown(f"# Privacy\n\nIntro.\n\n{clause}")
+
+    def test_tidying_a_cleaned_text_changes_nothing(self):
+        """Saved texts are tidied on load: nothing may disappear that way."""
+        gap = "\n\n\n\n"  # collapsing these moves the links closer to the end
+        clauses = gap.join(f"{i}. Clause number {i}." for i in range(40))
+        links = " ".join(f"[Guide {i}](https://a.example/{i})" for i in range(3))
+        ending = gap.join(f"{i}. Closing clause {i}." for i in range(6))
+        cleaned = clean_markdown(f"{clauses}{gap}{links}{gap}{ending}")
+        assert links in cleaned
+        assert clean_markdown(cleaned) != cleaned  # why loading must not do this
+        assert tidy_markdown(cleaned) == cleaned
 
     def test_empty_input(self):
         assert clean_markdown("") == ""

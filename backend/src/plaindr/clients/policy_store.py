@@ -24,7 +24,7 @@ from plaindr.config import Settings
 from plaindr.models.company import CompanyDocument
 from plaindr.models.diff import DiffDocument
 from plaindr.models.policy import PolicyDocument
-from plaindr.pipelines.feature.refiner import clean_markdown
+from plaindr.pipelines.feature.refiner import tidy_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -480,17 +480,26 @@ class PolicyStore:
         """Download all .md policy files and parse frontmatter into models."""
         raw_files = self._storage.download_all_policies()
 
+        found: list[PolicyDocument] = []
         for path, text in raw_files.items():
             try:
                 policy = self._parse_policy_file(path, text)
-                if policy is None:
-                    continue
-                source_key = str(policy.source_url)
-                self._policies[source_key] = policy
-                self._policies_by_id[policy.id] = policy
-                self._policies_by_company[policy.author_id].append(policy)
+                if policy is not None:
+                    found.append(policy)
             except Exception as exc:
                 logger.warning("Failed to parse policy file %s: %s", path, exc)
+
+        # A few policies are stored under two file names. Downloads finish in
+        # any order, so go by version: the newest copy comes last and wins.
+        for policy in sorted(found, key=lambda p: (p.version, p.storage_path or "")):
+            older = self._policies.get(str(policy.source_url))
+            if older is not None and older.author_id != policy.author_id:
+                # Two companies share this page: each one keeps its own copy.
+                self._policies[str(policy.source_url)] = policy
+                self._policies_by_id[policy.id] = policy
+                self._policies_by_company[policy.author_id].append(policy)
+            else:
+                self.register_policy(policy)
 
         logger.info("Loaded %d policies from storage", len(self._policies))
 
@@ -503,12 +512,10 @@ class PolicyStore:
             return None
 
         meta = post.metadata
-        # Re-run the refiner on load so updated noise patterns (language
-        # pickers, nav-link strips, image-in-link headers) retroactively
-        # clean up the 465 existing policies without requiring a re-scrape.
-        # Idempotent on already-clean content — next scrape will rewrite
-        # the file with the same result.
-        content = clean_markdown(post.content)
+        # Tidy on load, so that new widget patterns also reach policies that
+        # were saved earlier. Not clean_markdown: trimming the page edges a
+        # second time removes real clauses.
+        content = tidy_markdown(post.content)
 
         # Required frontmatter fields
         source_url = meta.get("source_url")
@@ -544,6 +551,7 @@ class PolicyStore:
             scraped_at=scraped_at or datetime.now(UTC),
             previous_version_id=meta.get("previous_version_id"),
             summary=meta.get("summary"),
+            storage_path=path,
         )
 
     def _load_diffs(self) -> None:

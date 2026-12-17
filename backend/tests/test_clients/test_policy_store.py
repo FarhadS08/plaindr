@@ -216,6 +216,52 @@ class TestPolicyLoading:
 # ── Query Selection tests ───────────────────────────────
 
 
+class TestLoadingKeepsWhatWasSaved:
+    def test_a_clause_near_the_end_survives_every_load(
+        self, mock_storage: MagicMock, mock_settings: MagicMock,
+    ) -> None:
+        """Trimming the page edges again on load reached into the policy."""
+        links = " ".join(f"[Guide {i}](https://a.example/{i})" for i in range(3))
+        content = f"{_CONTENT_A}\n\n{links}\n\nThe guides above are part of it."
+        mock_storage.download_all_policies.return_value = {
+            "acme-corp/privacy.md": _build_policy_md(
+                "https://acme.example.com/privacy", "Acme Corp", COMPANY_A_ID,
+                "privacy", content,
+            ),
+        }
+        store = PolicyStore(mock_storage, mock_settings)
+        store.load()
+        assert store.list_policies()[0].content == content
+
+    @pytest.mark.parametrize("newest_first", [True, False])
+    def test_the_newest_copy_wins_when_a_policy_is_stored_twice(
+        self, mock_storage: MagicMock, mock_settings: MagicMock, newest_first: bool,
+    ) -> None:
+        """Downloads finish in any order, so the order must not decide."""
+        url = "https://acme.example.com/terms"
+        files = [
+            (f"acme-corp/{name}.md", _build_policy_md(
+                url, "Acme Corp", COMPANY_A_ID, "tos", f"{_CONTENT_A} {name}",
+                version=version,
+            ))
+            for name, version in (("terms", 3), ("tos-terms", 1))
+        ]
+        mock_storage.download_all_policies.return_value = dict(
+            files if newest_first else reversed(files)
+        )
+        store = PolicyStore(mock_storage, mock_settings)
+        store.load()
+        policy = store.get_policy_by_source_url(url)
+        assert policy is not None
+        assert (policy.version, policy.storage_path) == (3, "acme-corp/terms.md")
+        assert store.get_policies_by_company(COMPANY_A_ID) == [policy]
+
+    def test_the_file_name_is_not_part_of_the_public_data(
+        self, store: PolicyStore,
+    ) -> None:
+        assert "storage_path" not in store.list_policies()[0].model_dump()
+
+
 class TestSelectPolicies:
     def test_company_filter(self, store: PolicyStore) -> None:
         results = store.select_policies(
