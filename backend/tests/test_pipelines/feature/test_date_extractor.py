@@ -140,3 +140,35 @@ class TestExtractEffectiveDate:
     def test_a_sentence_without_a_year_is_no_date(self, line: str):
         """The word "may" used to count as the month."""
         assert extract_effective_date(line) is None
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            ("**Effective October 5, 2026, the** Notice", date(2026, 10, 5)),
+            ("**Effective: January 1, 2027**", date(2027, 1, 1)),
+            ("> Last Update: Feb 10, 2026", date(2026, 2, 10)),
+            ("Last\xa0Revised: October 22, 2026", date(2026, 10, 22)),
+            ("_Last updated: August 2, 2026_", date(2026, 8, 2)),
+            ("_**Last updated:**_ _ _**September 15th, 2026**_", date(2026, 9, 15)),
+        ],
+    )
+    def test_other_ways_to_announce_the_date(self, line: str, expected: date):
+        assert extract_effective_date(line) == expected
+
+    def test_a_sentence_without_a_date_does_not_hide_the_real_one(self):
+        text = (
+            "Policies posted on public networks may be read by anyone.\n\n"
+            "Last updated: May 30, 2025\n"
+        )
+        assert extract_effective_date(text) == date(2025, 5, 30)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "Changes are posted on our website, as the law of 2018 requires.",
+            "The terms are effective when you accept them, see the 2024 guide.",
+            "This makes it ineffective January 2024 notices aside.",
+        ],
+    )
+    def test_a_year_later_in_the_sentence_is_no_date(self, line: str):
+        assert extract_effective_date(line) is None
