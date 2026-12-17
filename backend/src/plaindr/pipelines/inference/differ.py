@@ -152,11 +152,15 @@ def compute_diff(
 
 
 def changed_wording(old_content: str, new_content: str) -> tuple[set[str], set[str]]:
-    """The wording that is gone from the old version, and what is new."""
+    """The wording that is gone from the old version, and what is new.
+
+    Without images and link addresses, which can differ on every visit.
+    """
     gone, new = set(), set()
     for hunk in compute_diff(old_content, new_content):
         for line in _changed_lines(hunk):
-            (gone if line.type == "removed" else new).add(_wording(line.content))
+            text = _LINK_TARGET_RE.sub("] ", _IMAGE_RE.sub("", line.content))
+            (gone if line.type == "removed" else new).add(normalize_for_meaning(text))
     return gone, new
 
 
@@ -203,7 +207,7 @@ def _policy_lines(content: str) -> list[_Line]:
     everything: list[_Line] = []
     for text in content.splitlines():
         visible = _IMAGE_RE.sub("", text)
-        wording = _wording(text)
+        wording = normalize_for_meaning(_LINK_TARGET_RE.sub("] ", visible))
         if not wording or _is_label(visible):
             continue
         line = _Line(text, wording)
@@ -216,13 +220,6 @@ def _policy_lines(content: str) -> list[_Line]:
     prose_chars = sum(len(line.wording) for line in prose)
     total_chars = sum(len(line.wording) for line in everything)
     return prose if prose_chars >= total_chars / 2 else everything
-
-
-def _wording(line: str) -> str:
-    """Letters and digits of a line, without images and link addresses."""
-    return normalize_for_meaning(
-        _LINK_TARGET_RE.sub("] ", _IMAGE_RE.sub("", line))
-    )
 
 
 def _on_one_line(link: re.Match[str]) -> str:
