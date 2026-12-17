@@ -799,7 +799,8 @@ def _upsert_and_sync(
 
     - New policy: write .md with YAML frontmatter to policies bucket.
     - Changed policy: archive old version, compute diff, overwrite current.
-    - Unchanged policy (same content_hash): skip.
+    - Unchanged policy: skip, unless the saved copy lacks characters that
+      earlier cleaning deleted. Then replace it, as the same version.
     """
     existing = store.get_policy_by_source_url(str(doc.source_url))
     company_name = store.get_company_name(doc.author_id) or doc.title
@@ -827,24 +828,29 @@ def _upsert_and_sync(
                 "(raw hashes differ: %s vs %s)",
                 doc.source_url, existing.id[:8], doc.id[:8],
             )
-            result.policies_unchanged += 1
-            return
+            hunks = []
+        else:
+            # Phantom-hunk guard: compute_diff filters whitespace-only and
+            # swapped-button noise hunks; if nothing real survives, treat
+            # as unchanged so we don't archive or bump the version for noise.
+            hunks = compute_diff(existing.content, doc.content)
+            if not hunks:
+                logger.info(
+                    "All hunks filtered as phantom for %s — skipping diff "
+                    "(raw hashes differ: %s vs %s)",
+                    doc.source_url, existing.id[:8], doc.id[:8],
+                )
 
-        # Phantom-hunk guard: compute_diff filters whitespace-only and
-        # swapped-button noise hunks; if nothing real survives, treat
-        # as unchanged so we don't archive or bump the version for noise.
-        hunks = compute_diff(existing.content, doc.content)
-        if not hunks:
-            logger.info(
-                "All hunks filtered as phantom for %s — skipping diff "
-                "(raw hashes differ: %s vs %s)",
-                doc.source_url, existing.id[:8], doc.id[:8],
-            )
+        # Copies saved until December 2026 lost characters like € and é.
+        # Replace such a copy even if nothing else differs: as long as it
+        # says "10", a change from €10 to £10 can't be noticed.
+        regains_characters = existing.content.isascii() and not doc.content.isascii()
+        if not hunks and not regains_characters:
             result.policies_unchanged += 1
             return
 
         new_version = doc.model_copy(update={"version": existing.version + 1})
-        if _compute_and_store_diff(
+        if hunks and _compute_and_store_diff(
             existing, new_version, company_slug, filename, settings, storage, store,
             result, precomputed_hunks=hunks,
         ):
@@ -857,13 +863,14 @@ def _upsert_and_sync(
         else:
             # Keep the new copy, so the same difference isn't analysed (and
             # paid for) again next week, but don't call it a new version.
-            # Archive the old one all the same, in case the analysis is wrong.
+            # Archive the old one all the same, in case it did matter.
             _archive_old_version(
                 existing, f"v{existing.version}-{existing.id[:8]}.md",
                 company_slug, filename, storage,
             )
             result.policies_unchanged += 1
-            result.cosmetic_changes += 1
+            if hunks:
+                result.cosmetic_changes += 1
             doc = doc.model_copy(update={"version": existing.version})
     else:
         result.policies_new += 1

@@ -108,6 +108,16 @@ def test_cosmetic_drift_marked_unchanged():
     assert table.updated["row-cosmetic"] == (md5_hash(new_raw), "unchanged")
 
 
+def test_a_returned_currency_sign_is_saved_but_not_an_update():
+    """Copies saved until December 2026 lost their currency signs."""
+    old, new = _text("30 days for 10."), _text("30 days for €10.")
+    row = _row("row-sign", "https://a.com/privacy", old, "owner-a/a.md")
+    table, storage = _run([row], {"owner-a/a.md": old}, {"https://a.com/privacy": new})
+
+    assert table.updated["row-sign"] == (md5_hash(new), "unchanged")
+    assert storage.files["owner-a/a.md"] == new
+
+
 def test_real_change_marked_updated():
     old = _text("30 days.")
     row = _row("row-real", "https://b.com/privacy", old, "owner-b/b.md")

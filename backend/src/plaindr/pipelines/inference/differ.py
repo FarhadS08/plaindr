@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Literal, NamedTuple
 
-from plaindr.utils.hashing import normalize_for_meaning
+from plaindr.utils.hashing import normalize_for_meaning, without_non_ascii
 
 # Only changes shorter than this can be two neighbouring buttons that the
 # scraper joined the other way round.
@@ -99,11 +99,19 @@ def compute_diff(
 
     Returns no hunks when only formatting, page furniture, the order of
     paragraphs or the "last updated" date differ.
+
+    Until December 2026 every non-ASCII character was deleted from a policy
+    before it was saved. If the old copy has none, it may be from that time, so
+    the new text is compared without them too: "€10" is no change from "10", but
+    it is one from "$10". A copy that has some is compared as it is.
     """
-    if normalize_for_meaning(old_content) == normalize_for_meaning(new_content):
+    ascii_only = old_content.isascii()
+    compared = without_non_ascii(new_content) if ascii_only else new_content
+    if normalize_for_meaning(old_content) == normalize_for_meaning(compared):
         return []
 
-    old, new = _policy_lines(old_content), _policy_lines(new_content)
+    old = _policy_lines(old_content)
+    new = _policy_lines(new_content, ascii_only=ascii_only)
     old_wording = {line.wording for line in old}
     new_wording = {line.wording for line in new}
     matcher = SequenceMatcher(
@@ -199,13 +207,18 @@ def diff_summary_stats(hunks: list[DiffHunk]) -> dict:
 # ── Private helpers ──────────────────────────────────
 
 
-def _policy_lines(content: str) -> list[_Line]:
-    """Split a page into the lines that carry its wording."""
+def _policy_lines(content: str, *, ascii_only: bool = False) -> list[_Line]:
+    """Split a page into the lines that carry its wording.
+
+    With `ascii_only`, other characters stay in the text but not the wording.
+    """
     content = _LINK_RE.sub(_on_one_line, content)
     prose: list[_Line] = []
     everything: list[_Line] = []
     for text in content.splitlines():
         visible = _IMAGE_RE.sub("", text)
+        if ascii_only:
+            visible = without_non_ascii(visible)
         wording = normalize_for_meaning(_LINK_TARGET_RE.sub("] ", visible))
         if not wording or _is_label(visible):
             continue

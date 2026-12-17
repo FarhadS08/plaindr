@@ -1,5 +1,7 @@
 """Tests for MD5 content hashing utility."""
 
+import pytest
+
 from plaindr.utils.hashing import md5_hash, normalize_for_meaning, semantic_hash
 
 
@@ -78,6 +80,39 @@ class TestNormalizeForMeaning:
 
     def test_numeric_change_preserved(self):
         assert normalize_for_meaning("30 days") != normalize_for_meaning("90 days")
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("€10", "£10"),
+            ("10 €", "10 £"),
+            ("€10", "$10"),
+            ("€10", "10"),
+            ("Søren", "Sren"),
+            ("≥ 18", "18"),
+            ("≥ 18", "≤ 18"),
+            ("≥ 18", "> 18"),
+            (">= 18", "<= 18"),
+        ],
+    )
+    def test_currency_and_letter_changes_preserved(self, old: str, new: str) -> None:
+        assert normalize_for_meaning(old) != normalize_for_meaning(new)
+
+    def test_accents_are_cosmetic(self):
+        """Two ways to write one letter, which scrapers mix."""
+        composed = "Español É Nguyễn"
+        separate = "Espan\u0303ol E\u0301 Nguye\u0302\u0303n"
+        assert normalize_for_meaning(composed) == "espanolenguyen"
+        assert normalize_for_meaning(separate) == "espanolenguyen"
+
+    @pytest.mark.parametrize("other", ["≥18", "\\>= 18", ">=18"])
+    def test_ways_to_write_at_least_are_cosmetic(self, other: str) -> None:
+        text = "users must be {} years old"
+        same = normalize_for_meaning(text.format("≥ 18"))
+        assert normalize_for_meaning(text.format(other)) == same
+
+    def test_spacing_around_a_currency_sign_is_cosmetic(self):
+        assert normalize_for_meaning("€ 1,000") == normalize_for_meaning("€1000")
 
     def test_word_change_preserved(self):
         assert normalize_for_meaning("we may share") != normalize_for_meaning(

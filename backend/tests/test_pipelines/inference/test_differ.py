@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from plaindr.pipelines.feature.refiner import clean_markdown
 from plaindr.pipelines.inference.differ import (
     DiffHunk,
     DiffLine,
@@ -404,6 +405,59 @@ class TestTinyEdits:
         assert _changed(f"{POLICY}\n\n{old}", f"{POLICY}\n\n{new}") != ([], [])
 
 
+class TestCopiesSavedWithoutSigns:
+    """Until December 2026, cleaning deleted every € and é from a saved policy.
+
+    That such a character is back on the page is not a change of the policy.
+    """
+
+    @pytest.mark.parametrize(
+        ("page", "saved"),
+        [
+            ("The fee is €10, or £5 a month.", "The fee is 10, or 5 a month."),
+            ("The fee is 10 € a month.", "The fee is 10 a month."),
+            ("It costs 5 € - 10 € a month.", "It costs 5 - 10 a month."),
+            ("Write to José García in Málaga.", "Write to Jos Garca in Mlaga."),
+            ("Write to Jose\u0301 in Ma\u0301laga.", "Write to Jose in Malaga."),
+            ("Łukasz Østberg is our officer.", "ukasz stberg is our officer."),
+        ],
+    )
+    def test_the_return_of_the_signs_is_not_a_change(
+        self, page: str, saved: str
+    ) -> None:
+        new = clean_markdown(f"{POLICY}\n\n{page}")
+        assert page in new
+        assert compute_diff(f"{POLICY}\n\n{saved}", new) == []
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("You pay $10 a month.", "You pay €10 a month."),
+            ("You pay 10 a month.", "You pay €20 a month."),
+            ("You pay 10 a month.", "You pay $10 a month."),
+            ("You pay €10 a month.", "You pay £10 a month."),
+            ("You pay 10 € a month.", "You pay 10 £ a month."),
+            ("You pay €10 a month.", "You pay 10 a month."),
+            ("Write to Jos.", "Write to José or Ana."),
+        ],
+    )
+    def test_other_changes_are_reported(self, old: str, new: str) -> None:
+        assert _changed(f"{POLICY}\n\n{old}", f"{POLICY}\n\n{new}") == ([old], [new])
+
+    def test_a_copy_that_has_signs_is_compared_strictly(self) -> None:
+        """It was saved later, so a number without a sign never had one."""
+        policy = f"{POLICY}\n\nWrite to José."
+        old, new = "You pay 10 a month.", "You pay €10 a month."
+        assert _changed(f"{policy}\n\n{old}", f"{policy}\n\n{new}") == ([old], [new])
+
+    def test_only_the_real_change_is_shown(self) -> None:
+        saved = f"{POLICY}\n\nYou pay 10 a month.\n\nJos answers in 3 days."
+        new = f"{POLICY}\n\nYou pay €10 a month.\n\nJosé answers in 9 days."
+        assert _changed(saved, new) == (
+            ["Jos answers in 3 days."], ["José answers in 9 days."],
+        )
+
+
 @pytest.mark.parametrize(
     "hostile",
     [
@@ -418,10 +472,13 @@ class TestTinyEdits:
         "<a" + " " * 50_000 + "1",
         "1" + " " * 50_000 + "a",
         "$ " * 25_000,
+        "a" + "\u0301\u0327" * 50_000,
+        "€ ễ" * 25_000,
     ],
     ids=[
         "nested", "nested-long", "images", "image-urls", "urls", "slashes", "lines",
         "tags", "open-tag", "spaces", "signs",
+        "accents", "currencies",
     ],
 )
 def test_a_hostile_page_cannot_freeze_the_server(hostile: str) -> None:
