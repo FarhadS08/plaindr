@@ -33,6 +33,11 @@ RUN uv sync --no-dev --frozen --no-install-project
 COPY . .
 RUN uv sync --no-dev --frozen
 
+# scraper_backend defaults to "hybrid", which launches Chromium via
+# Playwright. The pip package ships no browsers, so install Chromium
+# plus its system libraries using the venv's playwright CLI.
+RUN /opt/venv/bin/playwright install --with-deps chromium
+
 # Railway injects $PORT at runtime; fall back to 8000 locally.
 EXPOSE 8000
 
