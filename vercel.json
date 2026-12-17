@@ -1,9 +1,14 @@
 {
   "version": 2,
   "buildCommand": "npm install -g pnpm && pnpm install && pnpm build",
+  "outputDirectory": "dist/public",
   "functions": {
     "api/index.js": {
-      "runtime": "@vercel/node@3"
+      "maxDuration": 60
     }
-  }
+  },
+  "rewrites": [
+    { "source": "/api/trpc/(.*)", "destination": "/api/index" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
 }
