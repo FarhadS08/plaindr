@@ -43,7 +43,9 @@ from plaindr.clients.policy_store import PolicyStore
 from plaindr.clients.storage import SupabaseStorageClient
 from plaindr.clients.supabase_table import SupabaseTableClient
 from plaindr.config import Settings
+from plaindr.pipelines.feature.content_validator import validate_content
 from plaindr.pipelines.feature.single_scrape import scrape_single_url
+from plaindr.utils.storage_path import is_owned_storage_path
 from plaindr.utils.url_guard import SsrfError, assert_url_allowed
 
 logger = logging.getLogger(__name__)
@@ -242,12 +244,7 @@ def _assert_owned_storage_path(row: dict[str, Any], storage_path: str) -> None:
     tampered row (or a future bug) can never pull another tenant's object.
     Raises 404 — the caller shouldn't learn whether the object exists.
     """
-    owner = str(row.get("organization_id") or row.get("user_id") or "")
-    if (
-        not owner
-        or ".." in storage_path
-        or not storage_path.startswith(f"{owner}/")
-    ):
+    if not is_owned_storage_path(row, storage_path):
         raise HTTPException(status_code=404, detail="Not found")
 
 
@@ -655,7 +652,15 @@ def _promote_one(
     """Scrape one URL and write it into the canonical corpus.
 
     Returns: 'promoted' (new), 'updated' (changed existing),
-    'unchanged' (existing identical), or 'failed'.
+    'unchanged' (existing identical, or existing changed but the caller
+    may not overwrite canonical content), or 'failed'.
+
+    Mirrors /submit's canonical-drift rule: an EXISTING canonical policy
+    is only overwritten when ``user_policies_can_update_canonical`` is
+    on. With the flag off the canonical copy is left untouched and the
+    caller's Library gets a mirror row pointing at it (degraded mirror).
+    Scraped content must also pass the same quality gate the canonical
+    pipeline applies before anything is written to the corpus.
     """
     from plaindr.models.policy import PolicyDocument
     from plaindr.pipelines.feature.orchestrator import (
@@ -671,6 +676,21 @@ def _promote_one(
     existing = store.find_canonical_by_url(url)
     if existing is not None and existing.id == sr.content_hash:
         return "unchanged"
+    if existing is not None and not settings.user_policies_can_update_canonical:
+        logger.info(
+            "Promotion drift for %s ignored — canonical updates disabled",
+            url,
+        )
+        return "unchanged"
+
+    validation = validate_content(sr.markdown, url, policy_type)
+    if not validation.is_valid:
+        logger.warning(
+            "Promotion content rejected for %s: %s",
+            url,
+            validation.rejection_reason,
+        )
+        return "failed"
 
     try:
         doc = PolicyDocument(

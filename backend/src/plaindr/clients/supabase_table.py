@@ -130,7 +130,11 @@ class SupabaseTableClient:
         """Insert or update a user_policies row.
 
         Keyed by (user_id, url) or (organization_id, url) depending on
-        scope — matches the partial-unique indexes in migration 011.
+        scope. Migration 011 only defines *partial* unique indexes on
+        those pairs, which PostgREST's ``on_conflict`` cannot target
+        (Postgres rejects it with "no unique or exclusion constraint
+        matching the ON CONFLICT specification"). So we look the row up
+        by (owner column, url) and update it by id, or insert a new one.
         Returns the resulting row.
         """
         if (user_id is None) == (organization_id is None):
@@ -154,17 +158,30 @@ class SupabaseTableClient:
         if user_id is not None:
             payload["user_id"] = user_id
             payload["organization_id"] = None
-            on_conflict = "user_id,url"
+            owner_col, owner_val = "user_id", user_id
         else:
             payload["organization_id"] = organization_id
             payload["user_id"] = None
-            on_conflict = "organization_id,url"
+            owner_col, owner_val = "organization_id", organization_id
 
-        res = (
-            self._client.table("user_policies")
-            .upsert(payload, on_conflict=on_conflict)
+        table = self._client.table("user_policies")
+        existing = (
+            table.select("id")
+            .eq(owner_col, owner_val)
+            .eq("url", url)
+            .limit(1)
             .execute()
         )
+        existing_rows = existing.data or []
+        if existing_rows:
+            res = (
+                self._client.table("user_policies")
+                .update(payload)
+                .eq("id", existing_rows[0]["id"])
+                .execute()
+            )
+        else:
+            res = self._client.table("user_policies").insert(payload).execute()
         rows = res.data or []
         if not rows:
             raise RuntimeError(
