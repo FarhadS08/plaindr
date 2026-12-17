@@ -66,6 +66,7 @@ class FirecrawlClient:
             url,
             formats=["markdown"],
             only_main_content=True,
+            max_age=0,  # read live, never a stored copy
         )
         markdown = result.markdown or ""
         if not markdown:
@@ -122,6 +123,7 @@ class FirecrawlClient:
             formats=["markdown"],
             actions=actions,
             wait_for=3000,
+            max_age=0,
         )
         returns = (result.actions or {}).get("javascriptReturns") or []
         landed = returns[0].get("value") if returns else None
