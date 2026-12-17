@@ -803,7 +803,7 @@ def _upsert_and_sync(
             return
 
         # Phantom-hunk guard: compute_diff filters whitespace-only and
-        # token-permutation noise hunks; if nothing real survives, treat
+        # swapped-button noise hunks; if nothing real survives, treat
         # as unchanged so we don't archive or bump the version for noise.
         hunks = compute_diff(existing.content, doc.content)
         if not hunks:
