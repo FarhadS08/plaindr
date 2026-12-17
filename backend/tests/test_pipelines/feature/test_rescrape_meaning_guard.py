@@ -6,7 +6,6 @@ now compares the *meaning* signature before declaring a change, mirroring the
 canonical path's semantic-equivalence guard.
 """
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import plaindr.clients.supabase_table as supabase_table_mod
@@ -15,6 +14,7 @@ from plaindr.pipelines.feature.orchestrator import (
     PipelineResult,
     _rescrape_user_policies,
 )
+from plaindr.pipelines.feature.scraper import ScrapeResult
 from plaindr.utils.hashing import md5_hash
 
 
@@ -57,7 +57,9 @@ def _run(
     storage = _FakeStorage(files)
 
     def fake_scrape_task(scraper, task, agent=None):
-        return SimpleNamespace(error=None, markdown=scrapes[task.policy_url])
+        return ScrapeResult(
+            task=task, raw_markdown=scrapes[task.policy_url], success=True
+        )
 
     with (
         patch.object(
@@ -136,7 +138,7 @@ def test_unreadable_old_copy_falls_back_to_changed():
     storage = _BlindStorage({})
 
     def fake_scrape_task(scraper, task, agent=None):
-        return SimpleNamespace(error=None, markdown=new_raw)
+        return ScrapeResult(task=task, raw_markdown=new_raw, success=True)
 
     with (
         patch.object(

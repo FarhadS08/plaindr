@@ -88,6 +88,11 @@ def _cmd_rescrape() -> None:
     result = run_rescrape(settings)
     logger.info("Rescrape result: %s", result)
 
+    # A non-zero exit is what turns the run red in Railway.
+    if reason := result.failure_reason():
+        logger.error("Rescrape failed: %s", reason)
+        sys.exit(1)
+
 
 def _cmd_serve(host: str | None, port: int | None) -> None:
     import logging as stdlog

@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 
 _MODEL = "claude-sonnet-5-5"
 _MAX_DIFF_CHARS = 15_000
+# Generous on purpose: an answer cut off at the limit is unusable, and only
+# the tokens actually written are billed.
+_MAX_ANSWER_TOKENS = 8000
 
 _SYSTEM_PROMPT = """\
 You are a policy analyst specializing in AI company terms of service, \
@@ -95,12 +98,14 @@ def _call_anthropic(prompt: str, settings: Settings) -> str:
     )
     response = client.messages.create(
         model=_MODEL,
-        max_tokens=1536,
+        max_tokens=_MAX_ANSWER_TOKENS,
         system=_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": prompt}],
         # Thinking would use up the token limit.
         thinking={"type": "between_tools"},
     )
+    if response.stop_reason != "end_turn":
+        raise RuntimeError(f"Claude did not finish: {response.stop_reason}")
     return "".join(b.text for b in response.content if b.type == "text")
 
 

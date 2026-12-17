@@ -118,3 +118,18 @@ def test_change_summaries_skip_thinking_blocks(claude: FakeClaude) -> None:
     claude.content = [THINKING, {"type": "text", "text": "{}"}]
     assert analyzer._call_anthropic("diff", SETTINGS) == "{}"
     assert claude.sent["model"] == "claude-sonnet-5-5"
+
+
+def test_change_summaries_have_room_to_finish(claude: FakeClaude) -> None:
+    """At 1536 tokens, 2 of 3 real analyses were cut off and thrown away."""
+    claude.content = [{"type": "text", "text": "{}"}]
+    analyzer._call_anthropic("diff", SETTINGS)
+    assert claude.sent["max_tokens"] >= 8000
+
+
+@pytest.mark.parametrize("reason", ["max_tokens", "refusal"])
+def test_unfinished_change_summary_says_why(claude: FakeClaude, reason: str) -> None:
+    claude.content = [{"type": "text", "text": '{"summary": "cut o'}]
+    claude.stop_reason = reason
+    with pytest.raises(RuntimeError, match=reason):
+        analyzer._call_anthropic("diff", SETTINGS)
