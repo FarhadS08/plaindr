@@ -24,9 +24,20 @@ logger = logging.getLogger(__name__)
 
 _MIN_CONTENT_LENGTH = 500  # chars — real policies are always longer
 
+# Error pages and bot checks are short. Real policies use the same words
+# ("we share logs with Cloudflare", "try again later"), so the phrases below
+# only count on a page shorter than this.
+_ERROR_PAGE_MAX_LENGTH = 3000
+
+# A heading that can only belong to an error page, whatever else is on it.
+_ERROR_HEADING = re.compile(
+    r"^#+\s*(?:(?:404|403|401|429|500|502|503)\b.*|"
+    r"(?:error|page not found|not found|access denied|forbidden|unauthorized|"
+    r"too many requests|service unavailable|bad gateway)[\s\d.:!]*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
 # Error page / access-denied indicators (case-insensitive).
-# If ANY of these appear as a primary heading or dominant text,
-# the page is likely not a policy.
 _ERROR_PAGE_PATTERNS: list[re.Pattern[str]] = [
     re.compile(
         r"^#\s*(?:404|403|401|429|500|502|503|error|page not found|"
@@ -195,8 +206,10 @@ def validate_content(
             ),
         )
 
+    is_short = len(cleaned_content.strip()) < _ERROR_PAGE_MAX_LENGTH
+
     # ── Hard Gate 2: Error page detection ────────────
-    for pattern in _ERROR_PAGE_PATTERNS:
+    for pattern in [_ERROR_HEADING, *(_ERROR_PAGE_PATTERNS if is_short else [])]:
         match = pattern.search(cleaned_content)
         if match:
             return ValidationResult(
@@ -208,7 +221,7 @@ def validate_content(
             )
 
     # ── Hard Gate 3: CAPTCHA / bot-check ─────────────
-    for pattern in _CAPTCHA_PATTERNS:
+    for pattern in _CAPTCHA_PATTERNS if is_short else []:
         match = pattern.search(cleaned_content)
         if match:
             return ValidationResult(

@@ -24,11 +24,12 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from plaindr.clients._shared import (
     COOKIE_SELECTORS,
-    EXPAND_SELECTORS,
+    EXPAND_SCRIPT,
     extract_pdf_from_url,
     find_next_page_url,
     find_next_page_url_html,
     is_policy_iframe,
+    left_the_page,
 )
 from plaindr.config import Settings
 
@@ -181,19 +182,13 @@ class PlaywrightClient:
                 continue
 
     def _expand_sections(self, page: Page) -> None:
-        """Click expand/read-more buttons to reveal hidden content."""
-        for selector in EXPAND_SELECTORS.split(", "):
-            selector = selector.strip()
-            if not selector:
-                continue
-            try:
-                elements = page.query_selector_all(selector)
-                for el in elements[:10]:  # Safety limit
-                    if el.is_visible():
-                        el.click()
-                        page.wait_for_timeout(200)
-            except Exception:
-                continue
+        """Open collapsed policy text."""
+        try:
+            page.evaluate(EXPAND_SCRIPT)
+            page.wait_for_timeout(500)
+            page.wait_for_load_state("domcontentloaded")
+        except Exception:
+            logger.debug("Could not expand sections on %s", page.url, exc_info=True)
 
     def _extract_body_markdown(self, page: Page) -> str:
         """Extract the main body HTML and convert to Markdown.
@@ -242,6 +237,7 @@ class PlaywrightClient:
         try:
             page.goto(url, wait_until="domcontentloaded")
             page.wait_for_load_state("networkidle")
+            landed = page.url
 
             # Dismiss cookie banners
             self._dismiss_cookies(page)
@@ -253,6 +249,13 @@ class PlaywrightClient:
 
             # Expand collapsed sections
             self._expand_sections(page)
+
+            if left_the_page(landed, page.url):
+                logger.warning(
+                    "A click left %s for %s; reading it again without clicks",
+                    url, page.url,
+                )
+                return self.scrape(url)
 
             # Scroll back to top
             page.evaluate("window.scrollTo(0, 0)")

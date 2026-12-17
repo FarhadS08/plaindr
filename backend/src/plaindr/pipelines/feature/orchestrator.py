@@ -59,6 +59,7 @@ from plaindr.pipelines.inference.differ import (
     diff_to_unified_text,
 )
 from plaindr.utils.hashing import md5_hash, semantic_hash
+from plaindr.utils.similarity import same_document
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class PipelineResult:
     scrape_success: int = 0
     scrape_failed: int = 0
     content_rejected: int = 0
+    wrong_page: int = 0
     smart_escalations: int = 0
     smart_escalation_recovered: int = 0
     pdfs_extracted: int = 0
@@ -94,6 +96,7 @@ class PipelineResult:
     policies_duplicate: int = 0
     diffs_computed: int = 0
     analyses_failed: int = 0
+    cosmetic_changes: int = 0
     errors: list[str] = field(default_factory=list)
     completeness_entries: list[CompletenessEntry] = field(default_factory=list)
 
@@ -105,7 +108,13 @@ class PipelineResult:
         """
         if self.tasks_total and not self.scrape_success:
             return f"none of the {self.tasks_total} pages could be read"
-        if self.diffs_computed and self.analyses_failed >= self.diffs_computed:
+        if self.wrong_page > self.tasks_total / 2:
+            return (
+                f"{self.wrong_page} of {self.tasks_total} pages showed something "
+                "other than the saved policy"
+            )
+        analyzed = self.diffs_computed + self.cosmetic_changes
+        if analyzed and self.analyses_failed >= analyzed:
             return f"the AI analysis failed for all {self.diffs_computed} changes"
         return None
 
@@ -419,9 +428,18 @@ def _rescrape_user_policies(
                 )
                 old_content = None
 
-            meaning_changed = (
-                old_content is None
-                or semantic_hash(old_content) != semantic_hash(cleaned)
+            if old_content is not None:
+                confirmed = _confirm_same_policy(scraper, url, old_content, cleaned)
+                if confirmed is None:
+                    table.mark_user_policy_status(
+                        row_id, "failed", error="The page now shows something else",
+                    )
+                    failed += 1
+                    continue
+                cleaned, new_hash = confirmed, md5_hash(confirmed)
+
+            meaning_changed = old_content is None or bool(
+                compute_diff(old_content, cleaned)
             )
 
             # Re-upload the canonicalized bytes + refresh the hash in both
@@ -669,6 +687,23 @@ def _rescrape_policy(
         )
         return
 
+    confirmed = _confirm_same_policy(
+        scraper, str(policy.source_url), policy.content, cleaned,
+    )
+    if confirmed is None:
+        result.wrong_page += 1
+        result.errors.append(
+            f"Kept the saved policy, the page shows something else: {policy.source_url}"
+        )
+        logger.warning(
+            "Kept the saved policy for %s: the page shows something else",
+            policy.source_url,
+        )
+        return
+    if confirmed != cleaned:
+        cleaned = confirmed
+        effective_date = extract_effective_date(cleaned)
+
     from plaindr.utils.hashing import md5_hash
 
     new_doc = policy.model_copy(
@@ -680,6 +715,49 @@ def _rescrape_policy(
     )
 
     _upsert_and_sync(new_doc, settings, storage, store, result)
+
+
+def _confirm_same_policy(
+    scraper: ScraperProtocol,
+    url: str,
+    saved: str,
+    cleaned: str,
+) -> str | None:
+    """Return the text to save for this policy, or None to keep the saved one.
+
+    Text with nothing in common with the saved policy is usually another page:
+    a click, a redirect or the AI agent went elsewhere. So read the page once
+    more, without clicks, and only replace the policy if that second reading
+    is the known policy, or agrees that all of it was rewritten.
+    """
+    if same_document(saved, cleaned):
+        return cleaned
+
+    again = _scrape_again(scraper, url)
+    if not validate_content(again, url).is_valid:
+        return None
+    if same_document(saved, again):
+        return again
+    if not same_document(cleaned, again):
+        return None
+
+    # Both readings agree. A removed policy often redirects to the homepage.
+    parts = urlparse(url)
+    if parts.path.strip("/"):
+        homepage = _scrape_again(scraper, f"{parts.scheme}://{parts.netloc}")
+        if same_document(homepage, cleaned):
+            return None
+    logger.info("Policy was rewritten completely: %s", url)
+    return cleaned
+
+
+def _scrape_again(scraper: ScraperProtocol, url: str) -> str:
+    """Read a page without clicking anything; empty if that fails."""
+    try:
+        return clean_markdown(scraper.scrape(url))
+    except Exception:
+        logger.warning("Second reading failed for %s", url, exc_info=True)
+        return ""
 
 
 def _upsert_and_sync(
@@ -699,6 +777,10 @@ def _upsert_and_sync(
     company_name = store.get_company_name(doc.author_id) or doc.title
     company_slug = _slugify(company_name)
     filename = _policy_filename(doc.policy_type, str(doc.source_url))
+    if existing is not None and existing.storage_path:
+        # Go back to the same file: the names of two pages can be equal
+        # (/terms/en and /privacy/en), and then one would replace the other.
+        company_slug, filename = existing.storage_path.split("/", 1)
 
     if existing is not None:
         # Same content hash means nothing changed
@@ -733,16 +815,28 @@ def _upsert_and_sync(
             result.policies_unchanged += 1
             return
 
-        # Content changed — archive old version, compute diff, overwrite
-        result.policies_changed += 1
-        doc = doc.model_copy(update={"version": existing.version + 1})
-
-        _archive_old_version(existing, company_slug, filename, storage)
-        _compute_and_store_diff(
-            existing, doc, company_slug, filename, settings, storage, store,
+        new_version = doc.model_copy(update={"version": existing.version + 1})
+        if _compute_and_store_diff(
+            existing, new_version, company_slug, filename, settings, storage, store,
             result, precomputed_hunks=hunks,
-        )
-        result.diffs_computed += 1
+        ):
+            _archive_old_version(
+                existing, f"v{existing.version}.md", company_slug, filename, storage,
+            )
+            result.policies_changed += 1
+            result.diffs_computed += 1
+            doc = new_version
+        else:
+            # Keep the new copy, so the same difference isn't analysed (and
+            # paid for) again next week, but don't call it a new version.
+            # Archive the old one all the same, in case the analysis is wrong.
+            _archive_old_version(
+                existing, f"v{existing.version}-{existing.id[:8]}.md",
+                company_slug, filename, storage,
+            )
+            result.policies_unchanged += 1
+            result.cosmetic_changes += 1
+            doc = doc.model_copy(update={"version": existing.version})
     else:
         result.policies_new += 1
 
@@ -750,7 +844,9 @@ def _upsert_and_sync(
     md_content = _build_policy_markdown(doc, company_name)
     try:
         storage.upload_policy(company_slug, filename, md_content)
-        store.register_policy(doc)
+        store.register_policy(
+            doc.model_copy(update={"storage_path": f"{company_slug}/{filename}"})
+        )
     except Exception as e:
         result.errors.append(f"Storage upload failed {doc.source_url}: {e}")
         logger.exception("Storage upload failed for %s", doc.source_url)
@@ -758,13 +854,13 @@ def _upsert_and_sync(
 
 def _archive_old_version(
     old: PolicyDocument,
+    archive_filename: str,
     company_slug: str,
     filename: str,
     storage: SupabaseStorageClient,
 ) -> None:
     """Upload the old policy version to the archive bucket."""
     policy_name = filename.removesuffix(".md")
-    archive_filename = f"v{old.version}.md"
     try:
         storage.upload_archive(company_slug, policy_name, archive_filename, old.content)
     except Exception as e:
@@ -783,8 +879,11 @@ def _compute_and_store_diff(
     store: PolicyStore,
     result: PipelineResult,
     precomputed_hunks: list | None = None,
-) -> None:
+) -> bool:
     """Compute diff between old and new policy, run AI analysis, upload to archive.
+
+    Returns False, and stores nothing, if the analysis finds that only the
+    page around the policy changed.
 
     `precomputed_hunks` lets the caller pass in already-filtered hunks
     so we don't redo the diff work after the phantom-hunk guard.
@@ -819,6 +918,13 @@ def _compute_and_store_diff(
         result.analyses_failed += 1
         logger.exception("AI analysis failed for %s", old.source_url)
 
+    if analysis is not None and not analysis.policy_changed:
+        logger.info(
+            "Only the page around it changed: %s (%s)",
+            old.source_url, analysis.summary,
+        )
+        return False
+
     diff_doc = DiffDocument(
         id=f"{old.id}_{new.id}",
         source_url=old.source_url,
@@ -849,6 +955,7 @@ def _compute_and_store_diff(
         logger.exception(
             "Failed to upload diff analysis for %s: %s", old.source_url, e,
         )
+    return True
 
 
 def _write_completeness_report(

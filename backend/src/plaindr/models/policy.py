@@ -31,6 +31,8 @@ class PolicyDocument(BaseModel):
     scraped_at: datetime = Field(default_factory=datetime.utcnow)
     previous_version_id: str | None = None  # MD5 of replaced version
     summary: str | None = None  # LLM-generated policy summary
+    # File it was loaded from ("company/policy.md"), so updates go back there
+    storage_path: str | None = Field(default=None, exclude=True)
 
     @field_validator("content")
     @classmethod

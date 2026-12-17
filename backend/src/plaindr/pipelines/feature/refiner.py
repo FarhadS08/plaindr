@@ -14,7 +14,13 @@ logger = logging.getLogger(__name__)
 _COOKIE_PATTERNS: list[re.Pattern[str]] = [
     re.compile(
         r"^.*(?:accept\s+(?:all\s+)?cookies|cookie\s+(?:policy|settings|preferences)|"
-        r"we\s+use\s+cookies|by\s+continuing|manage\s+consent).*$",
+        r"we\s+use\s+cookies|manage\s+consent).*$",
+        re.IGNORECASE | re.MULTILINE,
+    ),
+    # "By continuing to use the Service, you agree..." is a normal clause in
+    # terms of use. Only a line that is also about cookies is a banner.
+    re.compile(
+        r"^(?=.*\bcookie).*\bby\s+continuing\b.*$",
         re.IGNORECASE | re.MULTILINE,
     ),
 ]
@@ -38,8 +44,11 @@ _NAV_PATTERNS: list[re.Pattern[str]] = [
     # language" concatenates every locale name with no spaces, producing
     # a 30+ character run of letters. No legitimate English word reaches
     # that length, so a line containing such a run is always dictionary
-    # salad from a concatenated dropdown.
-    re.compile(r"^.*[A-Za-z]{30,}.*$", re.MULTILINE),
+    # salad from a concatenated dropdown. Web addresses do reach it, so a
+    # run that is part of one doesn't count.
+    re.compile(
+        r"^.*(?<![A-Za-z0-9_/#.=&?%+~:-])[A-Za-z]{30,}.*$", re.MULTILINE,
+    ),
     # Header/footer logo wrapped in a link — Perplexity, Framer, etc. emit
     #   [![](https://.../logo.png)](https://...) [Blog](…) [Research](…)
     # as the first content line. Drop any line containing an image-in-link.
@@ -128,7 +137,11 @@ def _normalize_unicode_punctuation(text: str) -> str:
 
 
 def clean_markdown(raw_markdown: str) -> str:
-    """Clean scraped Markdown content.
+    """Clean scraped Markdown content. Only for text fresh from a page.
+
+    Cleaning a saved text again would not be harmless: steps 1 and 2 look
+    at the first/last 20 lines, and step 10 removes blank lines, so each
+    pass reaches further into the policy. Use tidy_markdown for saved text.
 
     Pipeline:
     1. Strip cookie/consent banner lines (first/last 20 lines only)
@@ -154,12 +167,17 @@ def clean_markdown(raw_markdown: str) -> str:
     rule normalizes to one canonical form so repeat scrapes hash
     identically.
     """
-    text = raw_markdown
-
     # 1 + 2: Edge-only noise (cookie banners and nav chrome live at
     # page edges; applying globally would strip legitimate clauses)
-    text = _strip_edge_noise(text, _COOKIE_PATTERNS + _NAV_PATTERNS, edge_lines=20)
+    return tidy_markdown(
+        _strip_edge_noise(
+            raw_markdown, _COOKIE_PATTERNS + _NAV_PATTERNS, edge_lines=20,
+        )
+    )
 
+
+def tidy_markdown(text: str) -> str:
+    """Steps 3-10 of clean_markdown: safe to repeat on a saved text."""
     # 3: Global widget/chrome stripping — these patterns are specific
     # enough to apply mid-document (StripeM-Inner, cookie tier labels,
     # chat-widget CTAs, language-picker bullets)

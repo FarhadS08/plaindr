@@ -1,9 +1,14 @@
-"""Diff computation — structural comparison of policy versions
-using Python's difflib."""
+"""Diff computation — what changed in the wording of a policy.
 
-import difflib
+Pages are compared line by line on their wording only. Formatting, link
+addresses, menus, buttons and "updated 3 days ago" labels are ignored, so
+a redesigned page does not look like a changed policy.
+"""
+
+import re
 from dataclasses import dataclass, field
-from typing import Literal
+from difflib import SequenceMatcher
+from typing import Literal, NamedTuple
 
 from plaindr.utils.hashing import normalize_for_meaning
 
@@ -11,6 +16,54 @@ from plaindr.utils.hashing import normalize_for_meaning
 # the permutation check. Above this, two strings with the same character
 # multiset are almost certainly a real rewrite rather than scraper noise.
 _PERMUTATION_MAX_CHARS = 60
+
+# A longer line that also exists on the other side was only moved. Shorter
+# ones ("30 days") can stand in several places and mean different things.
+_MOVED_MIN_CHARS = 40
+
+_CONTEXT_LINES = 3
+
+# [text](url), where the text may hold one more link or image, or span lines.
+# Pages are untrusted: in these patterns no text may match in two ways, and
+# no part may run past the bracket that starts the next match.
+_LINK_RE = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([^()\n]*\)")
+_IMAGE_RE = re.compile(r"!\[[^\[\]]*\]\([^()\n]*\)")
+_LINK_TARGET_RE = re.compile(r"\]\([^()\n]*\)")
+_LINE_BREAKS_RE = re.compile(r"[\\\s]+")
+
+# Buttons and labels. A line counts as one only if nothing else is on it.
+_LABEL_RE = re.compile(
+    r"\b(?:accept|reject|decline|allow|manage|customi[sz]e|cookies?|preferences|"
+    r"settings|close|cancel|save|submit|all|menu|search|loading|finished|"
+    r"get started|sign ?up|sign ?in|log ?in|for free|contact sales|"
+    r"(?:book|request|get) a demo|learn more|read more|show more|copy link|"
+    r"copy link to heading|products?|resources|solutions|pricing|"
+    r"table of contents|back to top|skip to (?:main )?content|"
+    r"did this answer your question|(?:disappointed|neutral|smiley) reaction|"
+    r"but first)\b",
+    re.IGNORECASE,
+)
+_COOKIE_BANNER_RE = re.compile(
+    r"^\W*by (?:clicking|continuing)\b.*\bcookies?\b", re.IGNORECASE
+)
+_RELATIVE_DATE_RE = re.compile(
+    r"^\W*(?:(?:last )?(?:updated|edited|modified|published)\W+)?"
+    r"(?:(?:over|about|almost|more than) )?"
+    r"(?:(?:\d+|an?) (?:minute|hour|day|week|month|year)s? ago|"
+    r"(?:last|this) (?:week|month|year)|yesterday|today|just now)\W*$",
+    re.IGNORECASE,
+)
+
+# "Last updated: March 3, 2026", or only the date. Not "Effective: ...".
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_UPDATED_DATE_RE = re.compile(
+    r"^\W*(?:(?:last )?(?:updated|edited|modified|revised|published)"
+    r"(?: on| date)?\W*)?"
+    rf"(?:{_MONTH} \d{{1,2}}(?:st|nd|rd|th)?,? \d{{4}}|"
+    rf"\d{{1,2}}(?:st|nd|rd|th)? {_MONTH},? \d{{4}}|"
+    r"\d{4}-\d\d-\d\d|\d\d?[/.]\d\d?[/.]\d{4})\W*$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -34,31 +87,68 @@ class DiffHunk:
     lines: list[DiffLine] = field(default_factory=list)
 
 
+class _Line(NamedTuple):
+    text: str
+    wording: str  # letters and digits only, without link addresses
+
+
 def compute_diff(
     old_content: str,
     new_content: str,
 ) -> list[DiffHunk]:
     """Compute structural diff between two policy versions.
 
-    Uses difflib.unified_diff internally, then parses the output
-    into structured DiffHunk objects.
-
-    Document-level meaning guard first: if the two versions are identical
-    once reduced to their meaning core (punctuation / whitespace / markdown
-    drift removed), there is no real change and we return no hunks. This is
-    strictly stronger than the per-hunk phantom filter below — it can't be
-    fooled by drift that difflib happens to align as an unpaired add/delete
-    or splits across several separate hunks. The per-hunk filter still runs
-    for documents that genuinely differ but contain a noisy hunk alongside
-    real changes.
+    Returns no hunks when only formatting, page furniture, the order of
+    paragraphs or the "last updated" date differ.
     """
     if normalize_for_meaning(old_content) == normalize_for_meaning(new_content):
         return []
-    old_lines = old_content.splitlines(keepends=True)
-    new_lines = new_content.splitlines(keepends=True)
-    raw_diff = list(difflib.unified_diff(old_lines, new_lines, n=3))
-    hunks = _parse_unified_diff(raw_diff)
-    return [h for h in hunks if not _is_phantom_hunk(h)]
+
+    old, new = _policy_lines(old_content), _policy_lines(new_content)
+    old_wording = {line.wording for line in old}
+    new_wording = {line.wording for line in new}
+    matcher = SequenceMatcher(
+        None,
+        [line.wording for line in old],
+        [line.wording for line in new],
+    )
+
+    hunks = []
+    for group in matcher.get_grouped_opcodes(_CONTEXT_LINES):
+        old_number, new_number = group[0][1] + 1, group[0][3] + 1
+        hunk = DiffHunk(old_number, 0, new_number, 0)
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                removed, added = [], []
+                for line in new[j1:j2]:
+                    hunk.lines.append(
+                        DiffLine("context", line.text, old_number, new_number)
+                    )
+                    old_number, new_number = old_number + 1, new_number + 1
+            else:
+                removed = [x for x in old[i1:i2] if not _is_moved(x, new_wording)]
+                added = [x for x in new[j1:j2] if not _is_moved(x, old_wording)]
+                if _is_same_wording(removed, added):
+                    continue
+            for line in removed:
+                hunk.lines.append(
+                    DiffLine("removed", line.text, old_line_number=old_number)
+                )
+                old_number += 1
+            for line in added:
+                hunk.lines.append(
+                    DiffLine("added", line.text, new_line_number=new_number)
+                )
+                new_number += 1
+        hunk.old_count = old_number - hunk.old_start
+        hunk.new_count = new_number - hunk.new_start
+        if _changed_lines(hunk):
+            hunks.append(hunk)
+
+    changed = [line.content for hunk in hunks for line in _changed_lines(hunk)]
+    if all(_UPDATED_DATE_RE.match(text) for text in changed):
+        return []
+    return hunks
 
 
 def diff_to_unified_text(hunks: list[DiffHunk]) -> str:
@@ -97,119 +187,65 @@ def diff_summary_stats(hunks: list[DiffHunk]) -> dict:
 # ── Private helpers ──────────────────────────────────
 
 
-def _is_phantom_hunk(hunk: DiffHunk) -> bool:
-    """True if a hunk's removed/added lines are noise, not real change.
+def _policy_lines(content: str) -> list[_Line]:
+    """Split a page into the lines that carry its wording."""
+    content = _LINK_RE.sub(_on_one_line, content)
+    prose: list[_Line] = []
+    everything: list[_Line] = []
+    for text in content.splitlines():
+        visible = _IMAGE_RE.sub("", text)
+        wording = normalize_for_meaning(_LINK_TARGET_RE.sub("] ", visible))
+        if not wording or _is_label(visible):
+            continue
+        line = _Line(text, wording)
+        everything.append(line)
+        if normalize_for_meaning(_LINK_RE.sub("", visible)):
+            prose.append(line)
 
-    Two patterns we drop:
+    # Lines that are nothing but links are menus, unless most of the page is
+    # links: then it is an index of policies and the links are its content.
+    prose_chars = sum(len(line.wording) for line in prose)
+    total_chars = sum(len(line.wording) for line in everything)
+    return prose if prose_chars >= total_chars / 2 else everything
 
-    1. Whitespace/punctuation drift — `: to` vs `:to`, or `data,sharing`
-       vs `data sharing`, read as diffs to difflib but are semantically
-       identical. Reduced to their meaning core (see
-       :func:`normalize_for_meaning`), both sides match, so it's noise.
 
-    2. Token-permutation noise from DOM-ordering drift — scrapers
-       sometimes concatenate adjacent button + link text in different
-       orders across runs (`OKManage preferences` vs
-       `Manage preferencesOK`). Same character multiset, short hunk.
-       Cap at _PERMUTATION_MAX_CHARS so real long-form rewrites that
-       happen to share letters are never dropped.
+def _on_one_line(link: re.Match[str]) -> str:
+    text = link.group()
+    return _LINE_BREAKS_RE.sub(" ", text) if "\n" in text else text
 
-    Pure additions or pure deletions are never phantoms — something
-    really was added or removed.
+
+def _is_label(text: str) -> bool:
+    return bool(
+        not normalize_for_meaning(_LABEL_RE.sub("", text))
+        or _RELATIVE_DATE_RE.match(text)
+        or _COOKIE_BANNER_RE.match(text)
+    )
+
+
+def _is_moved(line: _Line, other_side: set[str]) -> bool:
+    return len(line.wording) >= _MOVED_MIN_CHARS and line.wording in other_side
+
+
+def _is_same_wording(removed: list[_Line], added: list[_Line]) -> bool:
+    """True if a change only re-wraps lines or shuffles button labels.
+
+    Scrapers join neighbouring buttons in varying order (`OKManage
+    preferences` vs `Manage preferencesOK`). With digits in it, the same
+    shuffle is a real change: `12 months` vs `21 months`.
     """
-    removed = "".join(dl.content for dl in hunk.lines if dl.type == "removed")
-    added = "".join(dl.content for dl in hunk.lines if dl.type == "added")
-
-    if not removed or not added:
-        return False
-
-    r_norm = normalize_for_meaning(removed)
-    a_norm = normalize_for_meaning(added)
-
-    if r_norm == a_norm:
+    old = "".join(line.wording for line in removed)
+    new = "".join(line.wording for line in added)
+    if old == new:
         return True
-
-    if len(r_norm) <= _PERMUTATION_MAX_CHARS and sorted(r_norm) == sorted(a_norm):
-        return True
-
-    return False
-
-
-def _parse_unified_diff(raw_lines: list[str]) -> list[DiffHunk]:
-    """Parse raw unified diff output into DiffHunk objects."""
-    hunks: list[DiffHunk] = []
-    current_hunk: DiffHunk | None = None
-    old_line = 0
-    new_line = 0
-
-    for line in raw_lines:
-        # Skip file headers
-        if line.startswith("---") or line.startswith("+++"):
-            continue
-
-        # Hunk header
-        if line.startswith("@@"):
-            current_hunk = _parse_hunk_header(line)
-            if current_hunk is not None:
-                hunks.append(current_hunk)
-                old_line = current_hunk.old_start
-                new_line = current_hunk.new_start
-            continue
-
-        if current_hunk is None:
-            continue
-
-        content = line.rstrip("\n")
-
-        if line.startswith("+"):
-            current_hunk.lines.append(
-                DiffLine(
-                    type="added",
-                    content=content[1:],
-                    new_line_number=new_line,
-                )
-            )
-            new_line += 1
-        elif line.startswith("-"):
-            current_hunk.lines.append(
-                DiffLine(
-                    type="removed",
-                    content=content[1:],
-                    old_line_number=old_line,
-                )
-            )
-            old_line += 1
-        else:
-            current_hunk.lines.append(
-                DiffLine(
-                    type="context",
-                    content=content[1:] if content.startswith(" ") else content,
-                    old_line_number=old_line,
-                    new_line_number=new_line,
-                )
-            )
-            old_line += 1
-            new_line += 1
-
-    return hunks
-
-
-def _parse_hunk_header(line: str) -> DiffHunk | None:
-    """Parse '@@ -a,b +c,d @@' into a DiffHunk shell."""
-    import re
-
-    match = re.match(
-        r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@",
-        line,
+    return (
+        len(old) <= _PERMUTATION_MAX_CHARS
+        and not any(char.isdigit() for char in old)
+        and sorted(old) == sorted(new)
     )
-    if match is None:
-        return None
-    return DiffHunk(
-        old_start=int(match.group(1)),
-        old_count=int(match.group(2) or 1),
-        new_start=int(match.group(3)),
-        new_count=int(match.group(4) or 1),
-    )
+
+
+def _changed_lines(hunk: DiffHunk) -> list[DiffLine]:
+    return [line for line in hunk.lines if line.type in ("added", "removed")]
 
 
 def _type_to_prefix(

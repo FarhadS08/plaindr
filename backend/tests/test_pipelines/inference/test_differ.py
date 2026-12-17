@@ -1,5 +1,9 @@
 """Tests for diff computation — known inputs, verify hunks and stats."""
 
+import time
+
+import pytest
+
 from plaindr.pipelines.inference.differ import (
     DiffHunk,
     DiffLine,
@@ -7,6 +11,7 @@ from plaindr.pipelines.inference.differ import (
     diff_summary_stats,
     diff_to_unified_text,
 )
+from plaindr.utils.similarity import same_document
 
 
 class TestComputeDiff:
@@ -246,3 +251,132 @@ class TestDocumentLevelMeaningGuard:
         old = "We may share your data with third parties."
         new = "We must share your data with third parties."
         assert len(compute_diff(old, new)) >= 1
+
+
+POLICY = """# Privacy Policy
+
+Last updated: March 3, 2026
+
+## Retention
+
+We keep your personal data for 30 days after you close your account.
+
+## Sharing
+
+We share usage data with our payment provider and never sell it to anyone."""
+
+
+def _changed(old: str, new: str) -> tuple[list[str], list[str]]:
+    lines = [line for h in compute_diff(old, new) for line in h.lines]
+    return (
+        [dl.content for dl in lines if dl.type == "removed"],
+        [dl.content for dl in lines if dl.type == "added"],
+    )
+
+
+class TestPageFurniture:
+    """Cases from the 2026 weekly runs that were reported as policy changes."""
+
+    @pytest.mark.parametrize(
+        "furniture",
+        [
+            "- [Enterprise](https://a.com/enterprise)\n- [Blog](https://a.com/blog)",
+            "[Product\\\\\n\\\\\nBuild faster](https://a.com/product)",
+            "![Invite friends](https://cdn.a.com/v2/invite.png)",
+            "Updated over a month ago",
+            "Edited last year",
+            "Did this answer your question?\n\nGet started",
+            "Accept All\n\nReject All\n\nManage Preferences",
+            "By clicking 'Accept,' you consent to cookies that enhance your visit.",
+        ],
+    )
+    def test_is_not_a_change(self, furniture: str) -> None:
+        assert compute_diff(POLICY, f"{POLICY}\n\n{furniture}") == []
+        assert compute_diff(f"{furniture}\n\n{POLICY}", POLICY) == []
+
+    def test_new_last_updated_date_alone_is_not_a_change(self) -> None:
+        assert compute_diff(POLICY, POLICY.replace("March 3", "May 9")) == []
+
+    def test_new_effective_date_is_a_change(self) -> None:
+        old = POLICY.replace("Last updated:", "Effective:")
+        assert compute_diff(old, old.replace("March 3", "May 9"))
+
+    def test_moved_paragraph_is_not_a_change(self) -> None:
+        head, retention, sharing = POLICY.partition("## Retention")
+        kept, sharing_heading, shared = sharing.partition("## Sharing")
+        moved = f"{head}{sharing_heading}{shared}\n\n{retention}{kept}"
+        removed, added = _changed(POLICY, moved)
+        assert not [t for t in removed + added if len(t) > 40]
+
+    def test_only_the_real_change_is_shown(self) -> None:
+        new = (
+            "[Home](https://a.com) [Blog](https://a.com/blog)\n\n"
+            + POLICY.replace("30 days", "90 days")
+            .replace("## Sharing", "**Sharing**")
+            .replace("March 3", "May 9")
+        )
+        removed, added = _changed(POLICY, new)
+        assert removed == [
+            "Last updated: March 3, 2026",
+            "We keep your personal data for 30 days after you close your account.",
+        ]
+        assert added == [
+            "Last updated: May 9, 2026",
+            "We keep your personal data for 90 days after you close your account.",
+        ]
+
+
+class TestRealChangesSurvive:
+    @pytest.mark.parametrize(
+        "added",
+        [
+            "Biometric data",
+            "- Biometric data",
+            "| Free plan | 90 days |",
+            "We use cookies to track you across other websites.",
+            "See our [arbitration terms](https://a.com/adr), which you must accept.",
+            "You can opt out in your account settings.",
+        ],
+    )
+    def test_added_wording(self, added: str) -> None:
+        assert _changed(POLICY, f"{POLICY}\n\n{added}") == ([], [added])
+
+    def test_swapped_short_values(self) -> None:
+        old = f"{POLICY}\n\nFree plan\n\n30 days\n\nPaid plan\n\n90 days"
+        new = f"{POLICY}\n\nFree plan\n\n90 days\n\nPaid plan\n\n30 days"
+        assert compute_diff(old, new)
+
+    def test_link_on_a_page_that_is_a_list_of_links(self) -> None:
+        """openai.com/policies is an index: there, a link is the content."""
+        index = "# Policies\n\n" + "\n".join(
+            f"- [Policy number {n}](https://a.com/{n})" for n in range(9)
+        )
+        new = f"{index}\n- [Biometric data policy](https://a.com/bio)"
+        assert compute_diff(index, new)
+
+    def test_markdown_rule_lines_do_not_hide_anything(self) -> None:
+        assert _changed("-- old clause one", "-- new clause two") == (
+            ["-- old clause one"],
+            ["-- new clause two"],
+        )
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "[" + "[a](b)" * 40,
+        "[" + "[a](b)" * 8000,
+        "![" * 25_000,
+        "![](" * 12_000,
+        "](" * 25_000,
+        "[a" + "\\" * 50_000 + "b](c)",
+        "yes\nno\n" * 7000,
+    ],
+    ids=["nested", "nested-long", "images", "image-urls", "urls", "slashes", "lines"],
+)
+def test_a_hostile_page_cannot_freeze_the_server(hostile: str) -> None:
+    """Anyone can submit a page, and each of these took seconds to forever."""
+    start = time.perf_counter()
+    compute_diff(hostile, f"{hostile[:-1]} and some other words")
+    same_document(hostile, hostile[:-1])
+    assert time.perf_counter() - start < 2

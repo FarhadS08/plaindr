@@ -47,6 +47,7 @@ from plaindr.clients.supabase_table import SupabaseTableClient
 from plaindr.config import Settings
 from plaindr.pipelines.feature.content_validator import validate_content
 from plaindr.pipelines.feature.single_scrape import scrape_single_url
+from plaindr.utils.similarity import same_document
 from plaindr.utils.storage_path import is_owned_storage_path
 from plaindr.utils.url_guard import SsrfError, assert_url_allowed
 
@@ -570,6 +571,13 @@ def _run_canonical_update(
     assert scrape_result.markdown is not None
     assert scrape_result.content_hash is not None
 
+    if not same_document(canonical.content, scrape_result.markdown):
+        logger.warning(
+            "Kept the saved policy for %s: the page shows something else",
+            canonical.source_url,
+        )
+        return "canonical_unchanged", None
+
     new_doc = PolicyDocument(
         id=scrape_result.content_hash,
         author_id=canonical.author_id,
@@ -600,6 +608,8 @@ def _run_canonical_update(
         # a storage/LLM outage is more important than the version bump.
         return "canonical_unchanged", None
 
+    if not dummy_result.policies_changed:
+        return "canonical_unchanged", None
     return "canonical_updated", diff_text
 
 

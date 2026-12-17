@@ -5,6 +5,8 @@ marketing copy, navigation fragments) is rejected while real policy
 documents pass through.
 """
 
+import pytest
+
 from plaindr.pipelines.feature.content_validator import validate_content
 
 # ── Real policy content (should PASS) ────────────────────
@@ -386,3 +388,31 @@ class TestValidationMetadata:
         result = validate_content(content, "https://example.com/p")
         assert result.is_valid  # Should still pass on terminology
         assert any("heading" in w.lower() for w in result.warnings)
+
+
+class TestRealPoliciesThatSoundLikeErrorPages:
+    """Rejecting these made the AI fallback fetch some other page instead."""
+
+    BODY = "\n\n".join(
+        f"## {n}. Section\n\nUnder these terms of service we collect personal data, "
+        f"share it with third parties and delete it after {n} years. " * 2
+        for n in range(1, 20)
+    )
+
+    @pytest.mark.parametrize(
+        "sentence",
+        [
+            "We share logs with Cloudflare, who protect our website.",
+            "Contact the owner if you don't have permission to delete the account.",
+            "If the service is unavailable, please try again later.",
+            "# Unauthorized OpenAI Equity Transactions",
+        ],
+    )
+    def test_long_policy_is_accepted(self, sentence: str) -> None:
+        result = validate_content(f"{sentence}\n\n{self.BODY}", "https://a.com/terms")
+        assert result.is_valid, result.rejection_reason
+
+    @pytest.mark.parametrize("heading", ["# 404 Not here", "# Page not found", "# Error 500"])
+    def test_error_page_with_a_long_menu_is_still_rejected(self, heading: str) -> None:
+        result = validate_content(f"{heading}\n\n{self.BODY}", "https://a.com/terms")
+        assert not result.is_valid
