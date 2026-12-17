@@ -24,19 +24,11 @@ create policy "user_policies read" on user_policies
     OR (organization_id is not null AND is_org_member(organization_id))
   );
 
--- Insert: a personal row for yourself, or an org row for an org you're in.
--- (Exactly-one-owner is already enforced by the table check constraint.)
-create policy "user_policies insert" on user_policies
-  for insert with check (
-    (user_id = current_user_id() AND organization_id is null)
-    OR (organization_id is not null AND is_org_member(organization_id))
-  );
-
--- Update / delete: only the owning user, on personal rows. Org-row writes
--- go through the service-role backend, never the browser.
-create policy "user_policies update" on user_policies
-  for update using (user_id = current_user_id())
-  with check (user_id = current_user_id() AND organization_id is null);
-
-create policy "user_policies delete" on user_policies
-  for delete using (user_id = current_user_id());
+-- No INSERT / UPDATE / DELETE policies, deliberately: browsers are read-only.
+-- Every legitimate write goes through the service-role FastAPI backend,
+-- which validates the URL (SSRF guard), enforces the daily cap, derives
+-- storage_path itself, and cleans up the Storage object on delete. Letting
+-- the browser write rows directly would bypass all of that — e.g. a forged
+-- `url` (stored SSRF via the weekly rescrape) or `storage_path` (overwrite
+-- another tenant's object). With RLS on and no write policy, PostgREST
+-- rejects every anon/authenticated write.

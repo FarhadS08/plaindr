@@ -283,4 +283,12 @@ So the report's silence on these is a positive result, not a gap:
 
 **New regression tests (30):** `test_url_guard.py`, `test_query_scope.py`, `test_scope_id_safety.py`, `test_storage_path_guard.py`, plus an internal-URL case in `test_single_scrape.py`.
 
-**Deploy step (required):** run migrations 012–014 against Supabase (`pnpm db:push` or the Supabase CLI). Until then the RLS/policy fixes (SEC-01/02/06/08) are inert even though the code is merged.
+**Deploy step (required):** run migrations 012 → 013 → 014, in order, in the Supabase SQL editor (or `psql "$SUPABASE_DB_URL" -f supabase/migrations/012_user_policies_rls.sql`, etc.). Until then the RLS/policy fixes (SEC-01/02/06/08) are inert even though the code is merged.
+
+- **Do not use `pnpm db:push`** — that is drizzle-kit against the legacy MySQL schema in `drizzle/`, not these SQL files.
+- **Do not blindly run `supabase db push`** — the project isn't linked (no `supabase/config.toml`) and 001–011 were applied by hand, so the CLI would try to re-run them. Run `supabase migration repair --status applied 001 … 011` first if you switch to the CLI.
+- Verify afterwards: `select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r';` should show `t` for every table.
+
+**Follow-up review (2026-11-04)** tightened two of these migrations before they were applied, verified against a local Postgres with 001–014 applied in order:
+- 012 is now **read-only** for browsers (no insert/update/delete policies); all writes go through the service-role backend, so forged `url`/`storage_path` rows are impossible.
+- 013's INSERT policy now forbids admins from inserting `role = 'owner'` rows (closed a SEC-06 bypass), and the last-owner trigger now allows the cascade when the organization itself is deleted (previously every org delete failed with P0006).
