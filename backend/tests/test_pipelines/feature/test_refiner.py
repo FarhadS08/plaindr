@@ -1,7 +1,10 @@
 """Tests for content refinement — cleaning, dedup, and document building."""
 
+import time
 from datetime import date
 from uuid import uuid4
+
+import pytest
 
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
 from plaindr.pipelines.feature.refiner import (
@@ -55,6 +58,31 @@ class TestCleanMarkdown:
         assert "\u201c" not in cleaned
         assert "\u201d" not in cleaned
         assert "\u2014" not in cleaned
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Fee: €10, £5 or ¥900, and 70 ₹.",
+            "Español, Zürich, Łódź, Nguyễn, Straße",
+            "Espan\u0303ol and Nguye\u0302\u0303n, with accents of their own",
+        ],
+    )
+    def test_keeps_currency_signs_and_accents(self, text: str) -> None:
+        cleaned = clean_markdown(f"# Terms\n\n{text}")
+        assert cleaned == f"# Terms\n\n{text}"
+        assert tidy_markdown(cleaned) == cleaned
+
+    def test_still_removes_other_symbols_and_scripts(self) -> None:
+        raw = "Yes✓ \U0001f389ok 日本語 и\u0306 zero\u200bwidth \u0301end"
+        assert clean_markdown(raw) == "Yes ok zerowidth end"
+
+    def test_many_accents_on_one_letter(self) -> None:
+        """Pages are untrusted: sorting a pile of accents takes seconds."""
+        start = time.perf_counter()
+        cleaned = clean_markdown("a" + "\u0301\u0327" * 100_000 + " b")
+        assert time.perf_counter() - start < 1
+        assert len(cleaned) < 10
+        assert tidy_markdown(cleaned) == cleaned
 
     def test_collapses_blank_lines(self):
         raw = "# Policy\n\n\n\n\n\nContent."

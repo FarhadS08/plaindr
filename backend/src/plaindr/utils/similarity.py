@@ -2,6 +2,8 @@
 
 import re
 
+from plaindr.utils.hashing import without_non_ascii
+
 # Share of the shorter text that must appear in the longer one. In the 140
 # pages rewritten on 17 December 2026, wrong pages shared at most 11% with
 # the saved policy and real updates at least 53%. Set near the updates: a
@@ -14,7 +16,8 @@ _WORD_RE = re.compile(r"[0-9a-z]+")
 
 
 def _phrases(text: str) -> set[tuple[str, ...]]:
-    words = _WORD_RE.findall(_LINK_TARGET_RE.sub("] ", text.lower()))
+    text = without_non_ascii(text).lower()
+    words = _WORD_RE.findall(_LINK_TARGET_RE.sub("] ", text))
     return {
         tuple(words[i : i + _PHRASE_WORDS])
         for i in range(len(words) - _PHRASE_WORDS + 1)

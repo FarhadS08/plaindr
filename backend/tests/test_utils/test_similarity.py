@@ -30,6 +30,16 @@ def test_menus_around_the_text_do_not_matter() -> None:
     assert same_document(f"{menu}\n\n{TERMS}", TERMS)
 
 
+def test_a_copy_saved_without_its_accents_is_the_same_document() -> None:
+    """All were, until December 2026, and people submit pages in any language."""
+    page = " ".join(
+        f"La protección número {n} dará garantías aún más sólidas."
+        for n in range(30)
+    )
+    saved = page.encode("ascii", "ignore").decode()
+    assert same_document(saved, page)
+
+
 @pytest.mark.parametrize(("a", "b"), [("", ""), (TERMS, ""), ("", TERMS)])
 def test_nothing_matches_an_empty_page(a: str, b: str) -> None:
     assert not same_document(a, b)

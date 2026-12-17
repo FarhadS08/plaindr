@@ -1,14 +1,11 @@
 """Content refinement — cleaning, MD5 hashing, and dedup."""
 
-import logging
 import re
 from datetime import date
 
 from plaindr.models.policy import PolicyDocument
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
 from plaindr.utils.hashing import md5_hash
-
-logger = logging.getLogger(__name__)
 
 # Common cookie / consent banner phrases (case-insensitive)
 _COOKIE_PATTERNS: list[re.Pattern[str]] = [
@@ -129,6 +126,16 @@ _UNICODE_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+# Everything else that isn't ASCII is removed, except currency signs and Latin
+# letters. An accent may be a character of its own, after its letter: up to
+# three stay (Vietnamese needs two), so a page can't pile up thousands.
+_LATIN = r"\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF"
+_CURRENCY = r"\u00A2-\u00A5\u20A0-\u20CF"
+_UNWANTED_RE = re.compile(
+    rf"([A-Za-z{_LATIN}][\u0300-\u036F]{{1,3}})|[^\x00-\x7F{_LATIN}{_CURRENCY}]+"
+)
+
+
 def _normalize_unicode_punctuation(text: str) -> str:
     """Replace common Unicode punctuation with ASCII equivalents."""
     for pattern, replacement in _UNICODE_REPLACEMENTS:
@@ -152,7 +159,8 @@ def clean_markdown(raw_markdown: str) -> str:
     6. Drop trailing slashes inside markdown link URLs
     7. Drop empty heading lines
     8. Strip trailing whitespace on every line
-    9. Normalize non-ASCII characters (keep basic punctuation)
+    9. Normalize punctuation to ASCII; of the other non-ASCII characters,
+       keep only currency signs and Latin letters
     10. Collapse redundant blank lines and multiple spaces
 
     Cookie/nav patterns are applied ONLY to the first/last 20 lines
@@ -219,17 +227,12 @@ def tidy_markdown(text: str) -> str:
     # source of phantom diffs on Chatbase and similar sites.
     text = re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE)
 
-    # 9: Normalize non-ASCII — preserve common Unicode punctuation
-    # (smart quotes, em-dashes, bullets, section/copyright symbols)
-    # by replacing with ASCII; strip anything else.
+    # 9: Replace common Unicode punctuation (smart quotes, em-dashes,
+    # bullets, section/copyright symbols) with ASCII. Of the rest, keep
+    # currency signs and Latin letters, and strip emoji, invisible
+    # characters and other scripts.
     text = _normalize_unicode_punctuation(text)
-    stripped_chars = re.findall(r"[^\x00-\x7F]+", text)
-    if stripped_chars:
-        logger.debug(
-            "Stripping %d non-ASCII sequences after normalization",
-            len(stripped_chars),
-        )
-    text = re.sub(r"[^\x00-\x7F]+", "", text)
+    text = _UNWANTED_RE.sub(r"\1", text)
 
     # 10: Collapse 3+ newlines to 2, multiple intra-line spaces to 1
     text = re.sub(r"\n{3,}", "\n\n", text)
