@@ -5,7 +5,7 @@ may strip date text along with surrounding noise.
 """
 
 import re
-from datetime import date
+from datetime import date, datetime
 
 from dateutil import parser as dateutil_parser
 
@@ -32,6 +32,14 @@ _KEYWORD_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# A date that ends in its year ("May 3, 2025"), so "~12 min read" can be cut off.
+_ENDS_IN_YEAR_RE = re.compile(
+    r"^.*?(?:[a-z]{3}|\d(?:st|nd|rd|th)?)[\s,./-]+(?:19|20)\d{2}(?![\d/.-]*\d)",
+    re.IGNORECASE,
+)
+# Filled in by the parser where it finds no year, month or day.
+_NOTHING_FOUND = datetime(1900, 1, 1)
+
 
 def extract_effective_date(raw_markdown: str) -> date | None:
     """Extract the effective/update date from raw Markdown.
@@ -57,10 +65,15 @@ def _parse_date_string(date_string: str) -> date | None:
     """Parse a date string into a date object.
 
     Handles ISO, US, written, abbreviated, and month-year formats
-    via dateutil's fuzzy parser.
+    via dateutil's fuzzy parser. A month without a day means its first.
+    Without a year it is no date: the parser would read "may" as the month.
     """
+    if match := _ENDS_IN_YEAR_RE.match(date_string):
+        date_string = match.group()
     try:
-        parsed = dateutil_parser.parse(date_string, fuzzy=True)
-        return parsed.date()
+        parsed = dateutil_parser.parse(
+            date_string, fuzzy=True, default=_NOTHING_FOUND
+        )
     except (ValueError, OverflowError):
         return None
+    return None if parsed.year == _NOTHING_FOUND.year else parsed.date()
