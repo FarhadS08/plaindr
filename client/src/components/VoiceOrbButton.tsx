@@ -15,7 +15,7 @@ interface VoiceOrbButtonProps {
 const statusConfig: Record<VoiceAgentStatus, { label: string; hue: number }> = {
   idle: { label: 'Start Voice Session', hue: 270 }, // Purple
   connecting: { label: 'Connecting...', hue: 35 }, // Amber/Orange
-  connected: { label: 'Ready to Listen', hue: 145 }, // Green
+  thinking: { label: 'Thinking...', hue: 45 }, // Amber
   speaking: { label: 'Agent Speaking', hue: 200 }, // Blue/Cyan
   listening: { label: 'Listening...', hue: 330 }, // Pink/Rose
   error: { label: 'Error - Try Again', hue: 0 }, // Red
@@ -32,7 +32,7 @@ export function VoiceOrbButton({ status, isSessionActive, onClick, disabled, siz
   const sizeClass = sizeConfig[size];
 
   // Determine if the orb should be animated
-  const isOrbActive = isSessionActive && (status === 'listening' || status === 'connected' || status === 'speaking');
+  const isOrbActive = isSessionActive && (status === 'listening' || status === 'thinking' || status === 'speaking');
 
   return (
     <div className="flex flex-col items-center gap-4">
@@ -61,7 +61,7 @@ export function VoiceOrbButton({ status, isSessionActive, onClick, disabled, siz
           animate={status === 'listening' ? { scale: [1, 1.1, 1] } : {}}
           transition={{ duration: 0.5, repeat: status === 'listening' ? Infinity : 0 }}
         >
-          {status === 'connecting' ? (
+          {status === 'connecting' || status === 'thinking' ? (
             <Loader2 className={cn(sizeClass.icon, 'text-white animate-spin')} />
           ) : status === 'speaking' ? (
             <Volume2 className={cn(sizeClass.icon, 'text-white')} />
@@ -80,7 +80,7 @@ export function VoiceOrbButton({ status, isSessionActive, onClick, disabled, siz
                 'absolute top-2 right-2 w-3 h-3 rounded-full',
                 status === 'listening' ? 'bg-pink-500' :
                 status === 'speaking' ? 'bg-cyan-500' :
-                status === 'connected' ? 'bg-green-500' :
+                status === 'thinking' ? 'bg-amber-500' :
                 'bg-purple-500'
               )}
               initial={{ scale: 0, opacity: 0 }}

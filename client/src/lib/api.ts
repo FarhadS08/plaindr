@@ -203,6 +203,27 @@ export const api = {
     request<DiffDocument[]>(`/api/diffs/by-url/${encodeSourceUrl(sourceUrl)}`),
   getDiff: (diffId: string) => request<DiffDocument>(`/api/diffs/${diffId}`),
 
+  // Voice
+  /** One-time URL that lets this signed-in user talk to the voice agent. */
+  startVoiceSession: async () => {
+    const { signed_url } = await request<{ signed_url: string }>(
+      `/api/voice/session`,
+      { method: "POST", headers: await authHeaders() },
+    );
+    return signed_url;
+  },
+
+  /** Short answer for the voice agent to say aloud. */
+  lookUpPolicy: async (question: string, organizationId: string | null) => {
+    const { answer } = await request<{ answer: string }>(`/api/voice/lookup`, {
+      method: "POST",
+      headers: await authHeaders(),
+      body: JSON.stringify({ question, organization_id: organizationId }),
+      timeoutMs: 30000,
+    });
+    return answer;
+  },
+
   // RAG
   query: async (body: QueryRequest) =>
     request<QueryResponse>(`/api/query`, {

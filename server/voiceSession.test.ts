@@ -1,0 +1,161 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Conversation } from "@elevenlabs/client";
+import { api } from "@/lib/api";
+import { VoiceSession } from "@/lib/voiceSession";
+
+// Real ones need a browser, a microphone and a signed-in user.
+vi.mock("@elevenlabs/client", () => ({
+  Conversation: { startSession: vi.fn() },
+}));
+vi.mock("@/lib/api", () => ({
+  api: { startVoiceSession: vi.fn(), lookUpPolicy: vi.fn() },
+}));
+
+type Options = Parameters<typeof Conversation.startSession>[0];
+
+const endSession = vi.fn(async () => {});
+const events: string[] = [];
+
+function createSession(organizationId: string | null = null) {
+  return new VoiceSession({
+    organizationId,
+    onStatus: status => events.push(`status:${status}`),
+    onUserText: text => events.push(`user:${text}`),
+    onAssistantText: text => events.push(`assistant:${text}`),
+    onError: message => events.push(`error:${message}`),
+    onEnded: () => events.push("ended"),
+  });
+}
+
+/** Start a session and return the options ElevenLabs was given. */
+async function connect(organizationId: string | null = null) {
+  const session = createSession(organizationId);
+  await session.start();
+  const options = vi.mocked(Conversation.startSession).mock
+    .calls[0][0] as Options;
+  events.length = 0;
+  return { session, options };
+}
+
+const lookUp = (options: Options, question: string) =>
+  options.clientTools!.lookup_policy({ question });
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  events.length = 0;
+  vi.mocked(api.startVoiceSession).mockResolvedValue("wss://signed");
+  vi.mocked(Conversation.startSession).mockResolvedValue({
+    endSession,
+  } as unknown as Conversation);
+});
+
+describe("connecting", () => {
+  it("joins with the signed URL and starts listening", async () => {
+    await createSession().start();
+    expect(Conversation.startSession).toHaveBeenCalledWith(
+      expect.objectContaining({ signedUrl: "wss://signed" })
+    );
+    expect(events).toEqual(["status:listening"]);
+  });
+
+  it("explains a blocked microphone", async () => {
+    vi.mocked(Conversation.startSession).mockRejectedValue(
+      Object.assign(new Error("denied"), { name: "NotAllowedError" })
+    );
+    await expect(createSession().start()).rejects.toThrow(
+      /microphone permission/i
+    );
+  });
+
+  it("hides technical details of other failures", async () => {
+    vi.mocked(api.startVoiceSession).mockRejectedValue(
+      new Error("Plaindr API 503 at /api/voice/session")
+    );
+    await expect(createSession().start()).rejects.toThrow(
+      "Voice is unavailable right now. Try again shortly."
+    );
+  });
+
+  it("hangs up if the user stops before the connection is ready", async () => {
+    let connected = (_: Conversation) => {};
+    vi.mocked(Conversation.startSession).mockReturnValue(
+      new Promise(resolve => (connected = resolve))
+    );
+    const session = createSession();
+    const starting = session.start();
+    await vi.waitFor(() =>
+      expect(Conversation.startSession).toHaveBeenCalled()
+    );
+    session.stop();
+    connected({ endSession } as unknown as Conversation);
+    await starting;
+    expect(endSession).toHaveBeenCalledOnce();
+    expect(events).toEqual([]);
+  });
+});
+
+describe("talking", () => {
+  it("separates what the user and the agent said", async () => {
+    const { options } = await connect();
+    options.onMessage!({ source: "user", role: "user", message: "Hi" });
+    options.onMessage!({ source: "ai", role: "agent", message: "Hello" });
+    expect(events).toEqual(["user:Hi", "assistant:Hello"]);
+  });
+
+  it("follows the agent between speaking and listening", async () => {
+    const { options } = await connect();
+    options.onModeChange!({ mode: "speaking" });
+    options.onModeChange!({ mode: "listening" });
+    expect(events).toEqual(["status:speaking", "status:listening"]);
+  });
+});
+
+describe("looking up policies", () => {
+  it("answers from the backend within the active organization", async () => {
+    vi.mocked(api.lookUpPolicy).mockResolvedValue("Thirty days.");
+    const { options } = await connect("org-1");
+    expect(await lookUp(options, "Retention?")).toBe("Thirty days.");
+    expect(api.lookUpPolicy).toHaveBeenCalledWith("Retention?", "org-1");
+  });
+
+  it("shows thinking while it waits, then returns to listening", async () => {
+    vi.mocked(api.lookUpPolicy).mockResolvedValue("Thirty days.");
+    const { options } = await connect();
+    await lookUp(options, "Retention?");
+    expect(events).toEqual(["status:thinking", "status:listening"]);
+  });
+
+  it("gives the agent something safe to say when it fails", async () => {
+    vi.mocked(api.lookUpPolicy).mockRejectedValue(
+      new Error("Plaindr API 503 at /api/voice/lookup")
+    );
+    const { options } = await connect();
+    const answer = await lookUp(options, "Retention?");
+    expect(answer).toMatch(/lookup failed/i);
+    expect(answer).not.toContain("503");
+  });
+});
+
+describe("ending", () => {
+  it("ends quietly when the agent hangs up", async () => {
+    const { options } = await connect();
+    options.onDisconnect!({ reason: "agent" } as never);
+    expect(events).toEqual(["ended"]);
+  });
+
+  it("reports a dropped connection", async () => {
+    const { options } = await connect();
+    options.onDisconnect!({ reason: "error", message: "1006" } as never);
+    expect(events).toEqual(["error:The voice connection was lost. Try again."]);
+  });
+
+  it("says nothing more once the user stops", async () => {
+    const { session, options } = await connect();
+    session.stop();
+    options.onDisconnect!({ reason: "user" } as never);
+    options.onModeChange!({ mode: "speaking" });
+    expect(endSession).toHaveBeenCalledOnce();
+    expect(events).toEqual([]);
+  });
+});
