@@ -89,6 +89,10 @@ class TestNormalizeForMeaning:
             ("€10", "$10"),
             ("€10", "10"),
             ("Søren", "Sren"),
+            ("≥ 18", "18"),
+            ("≥ 18", "≤ 18"),
+            ("≥ 18", "> 18"),
+            (">= 18", "<= 18"),
         ],
     )
     def test_currency_and_letter_changes_preserved(self, old: str, new: str) -> None:
@@ -100,6 +104,12 @@ class TestNormalizeForMeaning:
         separate = "Espan\u0303ol E\u0301 Nguye\u0302\u0303n"
         assert normalize_for_meaning(composed) == "espanolenguyen"
         assert normalize_for_meaning(separate) == "espanolenguyen"
+
+    @pytest.mark.parametrize("other", ["≥18", "\\>= 18", ">=18"])
+    def test_ways_to_write_at_least_are_cosmetic(self, other: str) -> None:
+        text = "users must be {} years old"
+        same = normalize_for_meaning(text.format("≥ 18"))
+        assert normalize_for_meaning(text.format(other)) == same
 
     def test_spacing_around_a_currency_sign_is_cosmetic(self):
         assert normalize_for_meaning("€ 1,000") == normalize_for_meaning("€1000")

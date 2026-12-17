@@ -1,4 +1,4 @@
-"""Copies saved without € and é are replaced once, and reported never.
+"""Copies saved without €, é and ≥ are replaced once, and reported never.
 
 Until December 2026, cleaning deleted every non-ASCII character. Those copies
 must get their signs back, or a later change from €10 to £10 stays unnoticed.
@@ -72,6 +72,17 @@ def test_the_next_currency_change_is_reported() -> None:
     copy, _, _, result = _weekly_check(copy, PAGE.replace("€", "£"))
     assert (copy.content, copy.version) == (PAGE.replace("€", "£"), 4)
     assert result.policies_changed == 1
+
+
+def test_at_least_comes_back_and_its_next_change_is_reported() -> None:
+    page = "# Terms\n\nUsers must be ≥ 18 years old. Logs are kept for ≤ 30 days."
+    old = "# Terms\n\nUsers must be 18 years old. Logs are kept for 30 days."
+    copy, _, claude, _ = _weekly_check(_policy(old), page)
+    assert (copy.content, copy.version) == (page, 3)
+    claude.assert_not_called()
+
+    copy, _, _, result = _weekly_check(copy, page.replace("≤", "≥"))
+    assert (copy.version, result.policies_changed) == (4, 1)
 
 
 @pytest.mark.parametrize("saved", [PAGE, SAVED.replace("10", "$10")])

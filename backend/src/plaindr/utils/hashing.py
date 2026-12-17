@@ -23,10 +23,10 @@ _HTML_TAG_RE = re.compile(r"</?[a-z][a-z0-9-]*(?:\s+[a-z:-]+=[^<>]*|\s*/?)>")
 # é -> e, and no accents that stand on their own: scrapers mix both ways to
 # write one letter. A table, because unicodedata.normalize takes seconds to
 # sort a pile of accents, and pages are untrusted.
-_WITHOUT_ACCENTS = {
+_PLAIN = {
     code: unicodedata.normalize("NFD", chr(code))[0]
     for code in (*range(0x00C0, 0x0250), *range(0x1E00, 0x1F00))
-} | dict.fromkeys(range(0x0300, 0x0370))
+} | dict.fromkeys(range(0x0300, 0x0370)) | {ord("≥"): ">=", ord("≤"): "<="}
 
 # What carries meaning: letters, digits, and the few signs that change what a
 # number says. Everything else is layout or punctuation.
@@ -38,12 +38,13 @@ _MEANING_RE = re.compile(
     r"|(?<=\d) ?%"
     r"|\$(?= ?\d)"
     r"|[\u00A2-\u00A5\u20A0-\u20CF]"  # other currencies, also after a number
+    r"|[<>]=(?!=)"  # at least/at most
     r"|[<>](?=\d)|(?<=\w )[<>](?= \d)"  # under/over 18, not a "> 1." quote
 )
 
 
 def without_non_ascii(content: str) -> str:
-    """The text as it was saved until December 2026, without any € or é.
+    """The text as it was saved until December 2026, without any €, é or ≥.
 
     To compare a page with a copy from that time.
     """
@@ -68,11 +69,13 @@ def normalize_for_meaning(content: str) -> str:
         "25%"                             -> "25%"                     (differs)
         "€10"                             -> "€10"
         "10 £"                            -> "10£"                     (differs)
+        "≥ 18"                            -> ">=18"
+        "> 18"                            -> ">18"                     (differs)
 
     Used by :func:`semantic_hash` and by the diff engine's document-level
     phantom guard, so both agree on what counts as a real change.
     """
-    text = _HTML_TAG_RE.sub("", content.lower()).translate(_WITHOUT_ACCENTS)
+    text = _HTML_TAG_RE.sub("", content.lower()).translate(_PLAIN)
     return "".join(_MEANING_RE.findall(text)).replace(" ", "")
 
 

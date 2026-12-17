@@ -126,13 +126,14 @@ _UNICODE_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
-# Everything else that isn't ASCII is removed, except currency signs and Latin
-# letters. An accent may be a character of its own, after its letter: up to
-# three stay (Vietnamese needs two), so a page can't pile up thousands.
+# Everything else that isn't ASCII is removed, except currency signs, the signs
+# for "at least" and "at most", and Latin letters. An accent may be a character
+# of its own, after its letter: up to three stay (Vietnamese needs two), so a
+# page can't pile up thousands.
 _LATIN = r"\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF"
-_CURRENCY = r"\u00A2-\u00A5\u20A0-\u20CF"
+_SIGNS = r"\u00A2-\u00A5\u20A0-\u20CF\u2264\u2265"
 _UNWANTED_RE = re.compile(
-    rf"([A-Za-z{_LATIN}][\u0300-\u036F]{{1,3}})|[^\x00-\x7F{_LATIN}{_CURRENCY}]+"
+    rf"([A-Za-z{_LATIN}][\u0300-\u036F]{{1,3}})|[^\x00-\x7F{_LATIN}{_SIGNS}]+"
 )
 
 
@@ -160,7 +161,7 @@ def clean_markdown(raw_markdown: str) -> str:
     7. Drop empty heading lines
     8. Strip trailing whitespace on every line
     9. Normalize punctuation to ASCII; of the other non-ASCII characters,
-       keep only currency signs and Latin letters
+       keep only currency signs, ≥, ≤ and Latin letters
     10. Collapse redundant blank lines and multiple spaces
 
     Cookie/nav patterns are applied ONLY to the first/last 20 lines
@@ -229,7 +230,7 @@ def tidy_markdown(text: str) -> str:
 
     # 9: Replace common Unicode punctuation (smart quotes, em-dashes,
     # bullets, section/copyright symbols) with ASCII. Of the rest, keep
-    # currency signs and Latin letters, and strip emoji, invisible
+    # currency signs, ≥, ≤ and Latin letters, and strip emoji, invisible
     # characters and other scripts.
     text = _normalize_unicode_punctuation(text)
     text = _UNWANTED_RE.sub(r"\1", text)

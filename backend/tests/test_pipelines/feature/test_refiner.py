@@ -64,6 +64,7 @@ class TestCleanMarkdown:
         [
             "Fee: €10, £5 or ¥900, and 70 ₹.",
             "Español, Zürich, Łódź, Nguyễn, Straße",
+            "Users must be ≥ 18 years old. Logs are kept for ≤30 days.",
             "Espan\u0303ol and Nguye\u0302\u0303n, with accents of their own",
         ],
     )
