@@ -33,6 +33,7 @@ fi
 # site keeps showing the old policies until its next restart. Uses stdlib
 # urllib because python:3.12-slim ships no curl. The token is read from the
 # environment (not argv) so it never shows up in the process list.
+# The backend answers only after reading every file again, which takes minutes.
 if [ -n "${BACKEND_URL:-}" ] && [ -n "${ADMIN_TOKEN:-}" ]; then
   log "pinging backend reload at ${BACKEND_URL%/}/api/store/reload"
   if reload_out=$(ADMIN_TOKEN="${ADMIN_TOKEN}" RELOAD_URL="${BACKEND_URL%/}/api/store/reload" python -c '
@@ -44,7 +45,7 @@ req = urllib.request.Request(
     headers={"X-Admin-Token": os.environ["ADMIN_TOKEN"]},
 )
 try:
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=600) as resp:
         print(resp.status, resp.read(500).decode("utf-8", "replace"))
 except Exception as exc:
     print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
