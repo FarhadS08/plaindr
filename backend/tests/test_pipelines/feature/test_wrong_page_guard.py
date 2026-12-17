@@ -54,7 +54,7 @@ def _rescrape(clicked: str, plain: str, homepage: str = HOMEPAGE):
     return saved, result, scraper
 
 
-def test_a_normal_update_is_saved_without_a_second_reading() -> None:
+def test_a_normal_update_is_not_mistaken_for_another_page() -> None:
     saved, _, scraper = _rescrape(UPDATED, plain="unused")
     assert saved == UPDATED
     scraper.scrape.assert_not_called()

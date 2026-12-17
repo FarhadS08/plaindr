@@ -151,6 +151,15 @@ def compute_diff(
     return hunks
 
 
+def changed_wording(old_content: str, new_content: str) -> tuple[set[str], set[str]]:
+    """The wording that is gone from the old version, and what is new."""
+    gone, new = set(), set()
+    for hunk in compute_diff(old_content, new_content):
+        for line in _changed_lines(hunk):
+            (gone if line.type == "removed" else new).add(_wording(line.content))
+    return gone, new
+
+
 def diff_to_unified_text(hunks: list[DiffHunk]) -> str:
     """Convert structured hunks back to unified diff text."""
     lines: list[str] = []
@@ -194,7 +203,7 @@ def _policy_lines(content: str) -> list[_Line]:
     everything: list[_Line] = []
     for text in content.splitlines():
         visible = _IMAGE_RE.sub("", text)
-        wording = normalize_for_meaning(_LINK_TARGET_RE.sub("] ", visible))
+        wording = _wording(text)
         if not wording or _is_label(visible):
             continue
         line = _Line(text, wording)
@@ -207,6 +216,13 @@ def _policy_lines(content: str) -> list[_Line]:
     prose_chars = sum(len(line.wording) for line in prose)
     total_chars = sum(len(line.wording) for line in everything)
     return prose if prose_chars >= total_chars / 2 else everything
+
+
+def _wording(line: str) -> str:
+    """Letters and digits of a line, without images and link addresses."""
+    return normalize_for_meaning(
+        _LINK_TARGET_RE.sub("] ", _IMAGE_RE.sub("", line))
+    )
 
 
 def _on_one_line(link: re.Match[str]) -> str:
