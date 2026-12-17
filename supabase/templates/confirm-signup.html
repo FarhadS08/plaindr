@@ -3,44 +3,56 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light only">
-    <meta name="supported-color-schemes" content="light only">
+    <meta name="color-scheme" content="light dark">
+    <meta name="supported-color-schemes" content="light dark">
     <title>Confirm your email for Plaindr</title>
     <style>
-      :root { color-scheme: light only; }
+      :root { color-scheme: light dark; supported-color-schemes: light dark; }
       @media (max-width: 480px) {
         .card { padding: 36px 24px 32px !important; }
         .headline { font-size: 30px !important; }
       }
+      @media (prefers-color-scheme: dark) {
+        .page { background-color: #05050D !important; }
+        .card { background-color: #0B0C18 !important; border-color: #262738 !important; }
+        .headline { color: #EDEEF5 !important; }
+        .headline em { color: #C4B5FD !important; }
+        .text { color: #8D8E9C !important; border-color: #262738 !important; }
+        .button { background-color: #EDEEF5 !important; }
+        .button a { color: #05050D !important; }
+      }
     </style>
   </head>
-  <body style="margin: 0; padding: 0; background-color: #F7F8FE; -webkit-text-size-adjust: 100%;">
+  <body class="page" style="margin: 0; padding: 0; background-color: #F7F8FE; -webkit-text-size-adjust: 100%;">
     <div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;">Then you can ask what AI tools do with your data.</div>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F7F8FE" style="background-color: #F7F8FE;">
+    <table class="page" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F7F8FE" style="background-color: #F7F8FE;">
       <tr>
         <td align="center" style="padding: 40px 16px 48px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 480px;">
             <tr>
               <td align="center" style="padding: 0 0 24px;">
-                <img src="https://plaindr.com/email/plaindr-wordmark.png" width="121" height="40" alt="Plaindr" style="display: block; border: 0; font-family: Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 22px; font-weight: 600; color: #14151F;">
+                <picture>
+                  <source srcset="https://plaindr.com/email/plaindr-wordmark-white.png" media="(prefers-color-scheme: dark)">
+                  <img src="https://plaindr.com/email/plaindr-wordmark.png" width="121" height="40" alt="Plaindr" style="display: block; border: 0; font-family: Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 22px; font-weight: 600; color: #14151F;">
+                </picture>
               </td>
             </tr>
             <tr>
               <td class="card" align="center" bgcolor="#FFFFFF" style="background-color: #FFFFFF; border: 1px solid #E3E4EB; border-radius: 16px; box-shadow: 0 20px 40px -24px rgba(80, 0, 180, 0.3); padding: 44px 40px 36px; font-family: Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
                 <h1 class="headline" style="margin: 0; font-size: 34px; line-height: 1.1; font-weight: 600; letter-spacing: -0.03em; color: #14151F;">Confirm <em style="font-family: Georgia, Cambria, 'Times New Roman', serif; font-style: italic; color: #783FF5;">your email</em></h1>
-                <p style="margin: 16px 0 28px; font-size: 16px; line-height: 1.6; color: #535461;">Thanks for signing up for Plaindr. Once your address is confirmed, you can ask what AI tools do with your data.</p>
+                <p class="text" style="margin: 16px 0 28px; font-size: 16px; line-height: 1.6; color: #535461;">Thanks for signing up for Plaindr. Once your address is confirmed, you can ask what AI tools do with your data.</p>
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                   <tr>
-                    <td align="center" bgcolor="#14151F" style="background-color: #14151F; border-radius: 999px;">
+                    <td class="button" align="center" bgcolor="#14151F" style="background-color: #14151F; border-radius: 999px;">
                       <a href="{{ .ConfirmationURL }}" style="display: inline-block; padding: 14px 32px; font-size: 16px; line-height: 20px; font-weight: 500; color: #FFFFFF; text-decoration: none; border-radius: 999px;">Confirm email</a>
                     </td>
                   </tr>
                 </table>
-                <p style="margin: 32px 0 0; padding: 20px 0 0; border-top: 1px solid #E3E4EB; font-size: 13px; line-height: 1.6; color: #535461;">Button not working? Open this link instead:<br><a href="{{ .ConfirmationURL }}" style="color: #535461; text-decoration: underline; word-break: break-all;">{{ .ConfirmationURL }}</a></p>
+                <p class="text" style="margin: 32px 0 0; padding: 20px 0 0; border-top: 1px solid #E3E4EB; font-size: 13px; line-height: 1.6; color: #535461;">Button not working? Open this link instead:<br><a href="{{ .ConfirmationURL }}" class="text" style="color: #535461; text-decoration: underline; word-break: break-all;">{{ .ConfirmationURL }}</a></p>
               </td>
             </tr>
             <tr>
-              <td align="center" style="padding: 28px 16px 0; font-family: Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; line-height: 1.6; color: #535461;">Didn't sign up for Plaindr? Ignore this email and nothing will happen.</td>
+              <td class="text" align="center" style="padding: 28px 16px 0; font-family: Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; line-height: 1.6; color: #535461;">Didn't sign up for Plaindr? Ignore this email and nothing will happen.</td>
             </tr>
           </table>
         </td>

@@ -8,5 +8,6 @@ the file into the dashboard under Authentication > Emails.
 | `confirm-signup.html` | Confirm sign up | Confirm your email for Plaindr |
 
 - Deploy the website first if an image is new: emails load images from plaindr.com.
-- The logo has a solid background on purpose. Some mail apps darken emails by
-  force, and a black logo on a transparent background would disappear.
+- Mail apps with dark mode support, such as Apple Mail, show the white logo.
+  Others, such as Gmail, may darken the email but keep the black logo. It has a
+  thin outline in the page color, which makes it readable there.

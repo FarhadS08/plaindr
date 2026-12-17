@@ -24,9 +24,16 @@ describe("sign-up confirmation email", () => {
     expect([...placeholders]).toEqual(["{{ .ConfirmationURL }}"]);
   });
 
+  it("shows the white logo when the mail app is in dark mode", () => {
+    expect(html).toContain('<meta name="color-scheme" content="light dark">');
+    expect(html).toMatch(
+      /<source srcset="[^"]*-white\.png" media="\(prefers-color-scheme: dark\)">/,
+    );
+  });
+
   it("loads its images from the website, where they exist", () => {
-    const images = [...html.matchAll(/<img src="([^"]*)"/g)].map(m => m[1]);
-    expect(images.length).toBeGreaterThan(0);
+    const images = [...html.matchAll(/ (?:src|srcset)="([^"]*)"/g)].map(m => m[1]);
+    expect(images).toHaveLength(2); // the logo, for light and for dark mode
     for (const src of images) {
       expect(src).toMatch(/^https:\/\/plaindr\.com\//);
       const file = path.join(root, "client/public", new URL(src).pathname);
