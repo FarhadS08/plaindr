@@ -1,5 +1,7 @@
 """Tests for diff computation — known inputs, verify hunks and stats."""
 
+import time
+
 import pytest
 
 from plaindr.pipelines.inference.differ import (
@@ -9,6 +11,7 @@ from plaindr.pipelines.inference.differ import (
     diff_summary_stats,
     diff_to_unified_text,
 )
+from plaindr.utils.similarity import same_document
 
 
 class TestComputeDiff:
@@ -356,3 +359,24 @@ class TestRealChangesSurvive:
             ["-- old clause one"],
             ["-- new clause two"],
         )
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "[" + "[a](b)" * 40,
+        "[" + "[a](b)" * 8000,
+        "![" * 25_000,
+        "![](" * 12_000,
+        "](" * 25_000,
+        "[a" + "\\" * 50_000 + "b](c)",
+        "yes\nno\n" * 7000,
+    ],
+    ids=["nested", "nested-long", "images", "image-urls", "urls", "slashes", "lines"],
+)
+def test_a_hostile_page_cannot_freeze_the_server(hostile: str) -> None:
+    """Anyone can submit a page, and each of these took seconds to forever."""
+    start = time.perf_counter()
+    compute_diff(hostile, f"{hostile[:-1]} and some other words")
+    same_document(hostile, hostile[:-1])
+    assert time.perf_counter() - start < 2

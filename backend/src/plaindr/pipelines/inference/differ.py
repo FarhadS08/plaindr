@@ -24,12 +24,12 @@ _MOVED_MIN_CHARS = 40
 _CONTEXT_LINES = 3
 
 # [text](url), where the text may hold one more link or image, or span lines.
-_LINK_RE = re.compile(
-    r"!?\[(?:[^\[\]]|\[[^\[\]]*\](?:\([^()\s]*\))?)*\]\([^()\s]*\)"
-)
-_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK_TARGET_RE = re.compile(r"\]\([^)]*\)")
-_LINE_BREAK_IN_LINK_RE = re.compile(r"[\\\s]*\n[\\\s]*")
+# Pages are untrusted: in these patterns no text may match in two ways, and
+# no part may run past the bracket that starts the next match.
+_LINK_RE = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([^()\n]*\)")
+_IMAGE_RE = re.compile(r"!\[[^\[\]]*\]\([^()\n]*\)")
+_LINK_TARGET_RE = re.compile(r"\]\([^()\n]*\)")
+_LINE_BREAKS_RE = re.compile(r"[\\\s]+")
 
 # Buttons and labels. A line counts as one only if nothing else is on it.
 _LABEL_RE = re.compile(
@@ -111,7 +111,6 @@ def compute_diff(
         None,
         [line.wording for line in old],
         [line.wording for line in new],
-        autojunk=False,
     )
 
     hunks = []
@@ -190,9 +189,7 @@ def diff_summary_stats(hunks: list[DiffHunk]) -> dict:
 
 def _policy_lines(content: str) -> list[_Line]:
     """Split a page into the lines that carry its wording."""
-    content = _LINK_RE.sub(
-        lambda m: _LINE_BREAK_IN_LINK_RE.sub(" ", m.group()), content
-    )
+    content = _LINK_RE.sub(_on_one_line, content)
     prose: list[_Line] = []
     everything: list[_Line] = []
     for text in content.splitlines():
@@ -210,6 +207,11 @@ def _policy_lines(content: str) -> list[_Line]:
     prose_chars = sum(len(line.wording) for line in prose)
     total_chars = sum(len(line.wording) for line in everything)
     return prose if prose_chars >= total_chars / 2 else everything
+
+
+def _on_one_line(link: re.Match[str]) -> str:
+    text = link.group()
+    return _LINE_BREAKS_RE.sub(" ", text) if "\n" in text else text
 
 
 def _is_label(text: str) -> bool:

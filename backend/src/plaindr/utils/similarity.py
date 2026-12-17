@@ -9,7 +9,7 @@ import re
 _SAME_DOCUMENT_SHARE = 0.5
 _PHRASE_WORDS = 5
 
-_LINK_TARGET_RE = re.compile(r"\]\([^)]*\)")
+_LINK_TARGET_RE = re.compile(r"\]\([^()\n]*\)")
 _WORD_RE = re.compile(r"[0-9a-z]+")
 
 
