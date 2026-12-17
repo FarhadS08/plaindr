@@ -409,3 +409,108 @@ class TestFindCanonicalByUrl:
         # Path case/content should still discriminate.
         p = store.find_canonical_by_url("https://acme.example.com/other")
         assert p is None
+
+
+# ── Regression: aliases, atomic reload, register_policy ─
+
+
+def _uploaded_yaml(mock_storage: MagicMock) -> list[dict]:
+    args, _ = mock_storage.upload.call_args
+    assert args[1] == "companies.yaml"
+    return yaml.safe_load(args[2].decode())
+
+
+class TestUpsertCompaniesPreservesAliases:
+    def test_existing_aliases_survive_rewrite(
+        self, store: PolicyStore, mock_storage: MagicMock
+    ) -> None:
+        new = CompanyDocument(name="Initech", main_url="https://initech.example.com")
+        store.upsert_companies([new])
+
+        by_name = {e["name"]: e for e in _uploaded_yaml(mock_storage)}
+        assert by_name["Acme Corp"]["aliases"] == ["acme"]
+        assert by_name["Globex"]["aliases"] == ["globex corporation"]
+        assert by_name["Initech"]["aliases"] == []
+        # Stored slugs are kept.
+        assert by_name["Acme Corp"]["slug"] == "acme-corp"
+
+    def test_aliases_added_to_yaml_after_load_are_kept(
+        self, store: PolicyStore, mock_storage: MagicMock
+    ) -> None:
+        """scripts/add_company_aliases.py edits the YAML out-of-process."""
+        updated = yaml.safe_load(COMPANIES_YAML)
+        updated[0]["aliases"] = ["acme", "acme inc"]
+        mock_storage.download_text.side_effect = (
+            lambda bucket, path: yaml.dump(updated)
+        )
+
+        store.upsert_companies([store.get_company(COMPANY_A_ID)])
+
+        by_name = {e["name"]: e for e in _uploaded_yaml(mock_storage)}
+        assert by_name["Acme Corp"]["aliases"] == ["acme", "acme inc"]
+
+
+class TestReloadIsAtomic:
+    def test_queries_see_old_corpus_during_reload(
+        self, store: PolicyStore, mock_storage: MagicMock
+    ) -> None:
+        seen_during_load: list[int] = []
+
+        def _download_all() -> dict[str, str]:
+            # Observe the live store mid-reload.
+            seen_during_load.append(store.count_policies())
+            seen_during_load.append(store.count_companies())
+            return {"acme-corp/privacy-policy.md": POLICY_A_MD}
+
+        mock_storage.download_all_policies.side_effect = _download_all
+        store.reload()
+
+        assert seen_during_load == [2, 2]
+        assert store.count_policies() == 1
+
+    def test_failed_reload_keeps_old_corpus(
+        self, store: PolicyStore, mock_storage: MagicMock
+    ) -> None:
+        mock_storage.download_all_policies.side_effect = RuntimeError("down")
+        with pytest.raises(RuntimeError):
+            store.reload()
+        assert store.count_policies() == 2
+        assert store.get_company_by_name("acme") is not None
+
+
+class TestRegisterPolicyReplaces:
+    def test_new_version_replaces_old_in_all_indexes(
+        self, store: PolicyStore
+    ) -> None:
+        old = store.get_policy_by_source_url("https://acme.example.com/privacy")
+        assert old is not None
+        new_content = _CONTENT_A + " Updated with a brand new clause."
+        new = old.model_copy(
+            update={"id": md5_hash(new_content), "content": new_content, "version": 2}
+        )
+
+        store.register_policy(new)
+
+        assert store.get_policy(old.id) is None
+        assert store.get_policy(new.id) is new
+        by_company = store.get_policies_by_company(COMPANY_A_ID)
+        assert by_company == [new]
+        assert store.count_policies() == 2
+
+
+class TestCompanySlug:
+    def test_loaded_companies_expose_slug(self, store: PolicyStore) -> None:
+        dumped = {c.name: c.model_dump(mode="json") for c in store.list_companies()}
+        assert dumped["Acme Corp"]["slug"] == "acme-corp"
+        assert dumped["Globex"]["slug"] == "globex"
+
+    def test_slug_derived_when_missing(self) -> None:
+        c = CompanyDocument(name="Foo Bar, Inc.")
+        assert c.slug == "foo-bar-inc"
+
+    def test_companies_endpoint_includes_slug(self, store: PolicyStore) -> None:
+        from plaindr.api.routers.companies import get_company, list_companies
+
+        listed = list_companies(store=store)
+        assert all(c["slug"] for c in listed)
+        assert get_company(COMPANY_A_ID, store=store)["slug"] == "acme-corp"

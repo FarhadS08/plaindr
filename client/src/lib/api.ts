@@ -9,6 +9,8 @@
  * with a rewrite proxy continue to work.
  */
 
+import { supabase } from "./supabase";
+
 const RAW_BASE = import.meta.env.VITE_API_URL ?? "";
 export const API_BASE_URL = RAW_BASE.replace(/\/$/, "");
 
@@ -73,6 +75,8 @@ export type QuerySource = {
   relevance_score: number;
   /** Company name if known (may be empty for legacy SSE payloads). */
   company_name?: string;
+  /** Which corpus the chunk came from (canonical library vs. submissions). */
+  source_kind?: "canonical" | "user_submission" | "org_submission";
 };
 
 export type QueryResponse = {
@@ -85,7 +89,15 @@ export type QueryRequest = {
   question: string;
   company_filter?: string;
   policy_type_filter?: string;
+  /**
+   * Active organization scope. The backend only honours it after
+   * verifying the caller is a member; omit/null for personal scope.
+   */
+  organization_id?: string | null;
 };
+
+/** The backend caps `QueryRequest.question` at this many characters. */
+export const MAX_QUESTION_CHARS = 2000;
 
 // ---------- Library ingest (crawl-from-main-URL) ----------
 
@@ -111,6 +123,33 @@ export type IngestEvent =
   | { type: "error"; message: string };
 
 // ---------- Fetch helper ----------
+
+/**
+ * Authorization header for the current Supabase session (same source
+ * the tRPC client uses in main.tsx). FastAPI derives the user — and
+ * checks org membership — from this bearer token.
+ */
+async function authHeaders(): Promise<Record<string, string>> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Pull FastAPI's `detail` out of an error body, falling back to raw text. */
+function errorDetail(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { detail?: unknown };
+    if (typeof parsed?.detail === "string") return parsed.detail;
+    if (parsed?.detail !== undefined) return JSON.stringify(parsed.detail);
+  } catch {
+    /* not JSON */
+  }
+  return body;
+}
 
 async function request<T>(
   path: string,
@@ -165,9 +204,10 @@ export const api = {
   getDiff: (diffId: string) => request<DiffDocument>(`/api/diffs/${diffId}`),
 
   // RAG
-  query: (body: QueryRequest) =>
+  query: async (body: QueryRequest) =>
     request<QueryResponse>(`/api/query`, {
       method: "POST",
+      headers: await authHeaders(),
       body: JSON.stringify(body),
     }),
 
@@ -177,6 +217,7 @@ export const api = {
    *   {"type":"sources", ...}
    *   {"type":"token", "text": "..."}
    *   {"type":"done"}
+   *   {"type":"error", "message": "..."}
    */
   async streamQuery(
     body: QueryRequest,
@@ -191,12 +232,29 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE_URL}/api/query/stream`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(await authHeaders()),
+        },
         body: JSON.stringify(body),
         signal: handlers.signal,
       });
-      if (!res.ok || !res.body) {
-        throw new Error(`Stream failed: ${res.status} ${res.statusText}`);
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        const detail = errorDetail(text).slice(0, 300);
+        throw new Error(
+          `Answer request failed (${res.status}${res.statusText ? ` ${res.statusText}` : ""})${detail ? `: ${detail}` : ""}`,
+        );
+      }
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!contentType.includes("text/event-stream")) {
+        throw new Error(
+          `Unexpected response from the answer service (content-type "${contentType || "none"}"). ` +
+            "Check that VITE_API_URL points at the Plaindr API.",
+        );
+      }
+      if (!res.body) {
+        throw new Error("Answer service returned an empty response.");
       }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -218,18 +276,35 @@ export const api = {
         closeReader();
       };
 
+      // Set when the stream must end in onError rather than onDone
+      // (backend error frame, or nothing arrived before the deadline).
+      let failure = null as Error | null;
+
       // Safety net: if the server's `{type:done}` frame never reaches us
       // (proxy buffered the final flush, connection held open, etc.) we
-      // still need to end the UI's streaming state. After each token, we
-      // reset a 6-second inactivity timer — when it fires, we assume the
-      // answer is complete.
+      // still need to end the UI's streaming state. The first frame can
+      // take a while (cold store load + planner), so we wait up to
+      // FIRST_FRAME_MS for it and treat that as a failure; after that,
+      // BETWEEN_FRAMES_MS of silence means the answer is complete.
       let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
-      const INACTIVITY_MS = 6000;
+      const FIRST_FRAME_MS = 90_000;
+      const BETWEEN_FRAMES_MS = 30_000;
+      let gotFrame = false;
       const resetInactivity = () => {
         if (inactivityTimer) clearTimeout(inactivityTimer);
-        inactivityTimer = setTimeout(() => {
-          fireDone();
-        }, INACTIVITY_MS);
+        inactivityTimer = setTimeout(
+          () => {
+            if (gotFrame) {
+              fireDone();
+            } else {
+              failure = new Error(
+                "The answer service didn't respond in time. Please try again.",
+              );
+              closeReader();
+            }
+          },
+          gotFrame ? BETWEEN_FRAMES_MS : FIRST_FRAME_MS,
+        );
       };
       resetInactivity();
 
@@ -246,20 +321,37 @@ export const api = {
             for (const line of lines) {
               const payload = line.startsWith("data:") ? line.slice(5).trim() : line;
               if (!payload || payload === "[DONE]") continue;
+              let parsed: {
+                type?: unknown;
+                sources?: unknown;
+                text?: unknown;
+                message?: unknown;
+              };
               try {
-                const parsed = JSON.parse(payload);
-                if (parsed.type === "sources" && Array.isArray(parsed.sources)) {
-                  handlers.onSources?.(parsed.sources as QuerySource[]);
-                  resetInactivity();
-                } else if (parsed.type === "token" && typeof parsed.text === "string") {
-                  handlers.onToken?.(parsed.text);
-                  resetInactivity();
-                } else if (parsed.type === "done") {
-                  fireDone();
-                  break outer;
-                }
+                parsed = JSON.parse(payload);
               } catch {
-                // ignore malformed line
+                continue; // ignore malformed line
+              }
+              if (!parsed || typeof parsed !== "object") continue;
+              if (parsed.type === "sources" && Array.isArray(parsed.sources)) {
+                gotFrame = true;
+                handlers.onSources?.(parsed.sources as QuerySource[]);
+                resetInactivity();
+              } else if (parsed.type === "token" && typeof parsed.text === "string") {
+                gotFrame = true;
+                handlers.onToken?.(parsed.text);
+                resetInactivity();
+              } else if (parsed.type === "error") {
+                failure = new Error(
+                  typeof parsed.message === "string" && parsed.message
+                    ? parsed.message
+                    : "The answer service returned an error.",
+                );
+                closeReader();
+                break outer;
+              } else if (parsed.type === "done") {
+                fireDone();
+                break outer;
               }
             }
           }
@@ -270,6 +362,12 @@ export const api = {
             const parsed = JSON.parse(payload);
             if (parsed.type === "token" && typeof parsed.text === "string") {
               handlers.onToken?.(parsed.text);
+            } else if (parsed.type === "error" && !failure) {
+              failure = new Error(
+                typeof parsed.message === "string" && parsed.message
+                  ? parsed.message
+                  : "The answer service returned an error.",
+              );
             }
           } catch {
             // ignore
@@ -278,6 +376,7 @@ export const api = {
       } finally {
         if (inactivityTimer) clearTimeout(inactivityTimer);
       }
+      if (failure && !doneFired) throw failure;
       fireDone();
     } catch (err) {
       if ((err as { name?: string })?.name === "AbortError") return;

@@ -3,10 +3,10 @@ import { suggestTagsForConversation, findMatchingExistingTag } from './tagSugges
 
 // Mock the LLM module
 vi.mock('./_core/llm', () => ({
-  invokeLLM: vi.fn()
+  askClaude: vi.fn()
 }));
 
-import { invokeLLM } from './_core/llm';
+import { askClaude } from './_core/llm';
 
 describe('Tag Suggestion Service', () => {
   beforeEach(() => {
@@ -22,20 +22,14 @@ describe('Tag Suggestion Service', () => {
     });
 
     it('should call LLM with conversation context', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: JSON.stringify({
+      const mockResponse = JSON.stringify({
               suggestions: [
                 { name: 'GDPR', confidence: 0.9, reason: 'Discussion about data protection' },
                 { name: 'Privacy', confidence: 0.8, reason: 'Privacy concerns mentioned' }
               ]
-            })
-          }
-        }]
-      };
+            });
       
-      (invokeLLM as any).mockResolvedValue(mockResponse);
+      (askClaude as any).mockResolvedValue(mockResponse);
 
       const messages = [
         { role: 'user', content: 'What are the GDPR requirements for data processing?' },
@@ -44,25 +38,19 @@ describe('Tag Suggestion Service', () => {
 
       const result = await suggestTagsForConversation(messages, []);
       
-      expect(invokeLLM).toHaveBeenCalled();
+      expect(askClaude).toHaveBeenCalled();
       expect(result.success).toBe(true);
       expect(result.suggestions.length).toBeGreaterThan(0);
     });
 
     it('should include existing tags in the prompt context', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: JSON.stringify({
+      const mockResponse = JSON.stringify({
               suggestions: [
                 { name: 'GDPR', confidence: 0.9, reason: 'Matches existing tag' }
               ]
-            })
-          }
-        }]
-      };
+            });
       
-      (invokeLLM as any).mockResolvedValue(mockResponse);
+      (askClaude as any).mockResolvedValue(mockResponse);
 
       const messages = [
         { role: 'user', content: 'Tell me about GDPR compliance' }
@@ -77,35 +65,24 @@ describe('Tag Suggestion Service', () => {
       
       expect(result.success).toBe(true);
       // The LLM should have been called with context about existing tags
-      expect(invokeLLM).toHaveBeenCalledWith(
+      expect(askClaude).toHaveBeenCalledWith(
         expect.objectContaining({
-          messages: expect.arrayContaining([
-            expect.objectContaining({
-              role: 'system',
-              content: expect.stringContaining('GDPR')
-            })
-          ])
+          system: expect.stringContaining('GDPR')
         })
       );
     });
 
     it('should normalize and validate suggestions', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: JSON.stringify({
+      const mockResponse = JSON.stringify({
               suggestions: [
                 { name: '  Tag With Spaces  ', confidence: 1.5, reason: 'Test' }, // confidence > 1
                 { name: 'Normal Tag', confidence: 0.7, reason: 'Normal' },
                 { name: '', confidence: 0.5, reason: 'Empty name' }, // should be filtered
                 { name: 'Low Confidence', confidence: -0.1, reason: 'Negative' } // confidence < 0
               ]
-            })
-          }
-        }]
-      };
+            });
       
-      (invokeLLM as any).mockResolvedValue(mockResponse);
+      (askClaude as any).mockResolvedValue(mockResponse);
 
       const messages = [{ role: 'user', content: 'Test message' }];
       const result = await suggestTagsForConversation(messages, []);
@@ -120,21 +97,15 @@ describe('Tag Suggestion Service', () => {
     });
 
     it('should sort suggestions by confidence descending', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: JSON.stringify({
+      const mockResponse = JSON.stringify({
               suggestions: [
                 { name: 'Low', confidence: 0.3, reason: 'Low confidence' },
                 { name: 'High', confidence: 0.9, reason: 'High confidence' },
                 { name: 'Medium', confidence: 0.6, reason: 'Medium confidence' }
               ]
-            })
-          }
-        }]
-      };
+            });
       
-      (invokeLLM as any).mockResolvedValue(mockResponse);
+      (askClaude as any).mockResolvedValue(mockResponse);
 
       const messages = [{ role: 'user', content: 'Test message' }];
       const result = await suggestTagsForConversation(messages, []);
@@ -146,10 +117,7 @@ describe('Tag Suggestion Service', () => {
     });
 
     it('should limit suggestions to max 5', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: JSON.stringify({
+      const mockResponse = JSON.stringify({
               suggestions: [
                 { name: 'Tag1', confidence: 0.9, reason: 'Test' },
                 { name: 'Tag2', confidence: 0.8, reason: 'Test' },
@@ -159,12 +127,9 @@ describe('Tag Suggestion Service', () => {
                 { name: 'Tag6', confidence: 0.4, reason: 'Test' },
                 { name: 'Tag7', confidence: 0.3, reason: 'Test' }
               ]
-            })
-          }
-        }]
-      };
+            });
       
-      (invokeLLM as any).mockResolvedValue(mockResponse);
+      (askClaude as any).mockResolvedValue(mockResponse);
 
       const messages = [{ role: 'user', content: 'Test message' }];
       const result = await suggestTagsForConversation(messages, []);
@@ -174,7 +139,7 @@ describe('Tag Suggestion Service', () => {
     });
 
     it('should handle LLM errors gracefully', async () => {
-      (invokeLLM as any).mockRejectedValue(new Error('LLM service unavailable'));
+      (askClaude as any).mockRejectedValue(new Error('LLM service unavailable'));
 
       const messages = [{ role: 'user', content: 'Test message' }];
       const result = await suggestTagsForConversation(messages, []);
@@ -185,15 +150,9 @@ describe('Tag Suggestion Service', () => {
     });
 
     it('should handle empty LLM response', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: null
-          }
-        }]
-      };
+      const mockResponse = '';
       
-      (invokeLLM as any).mockResolvedValue(mockResponse);
+      (askClaude as any).mockResolvedValue(mockResponse);
 
       const messages = [{ role: 'user', content: 'Test message' }];
       const result = await suggestTagsForConversation(messages, []);
@@ -203,17 +162,11 @@ describe('Tag Suggestion Service', () => {
     });
 
     it('should truncate long conversation context', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: JSON.stringify({
+      const mockResponse = JSON.stringify({
               suggestions: [{ name: 'Test', confidence: 0.8, reason: 'Test' }]
-            })
-          }
-        }]
-      };
+            });
       
-      (invokeLLM as any).mockResolvedValue(mockResponse);
+      (askClaude as any).mockResolvedValue(mockResponse);
 
       // Create a very long message
       const longContent = 'A'.repeat(5000);
@@ -223,7 +176,7 @@ describe('Tag Suggestion Service', () => {
       
       expect(result.success).toBe(true);
       // The function should have truncated the context
-      expect(invokeLLM).toHaveBeenCalled();
+      expect(askClaude).toHaveBeenCalled();
     });
   });
 

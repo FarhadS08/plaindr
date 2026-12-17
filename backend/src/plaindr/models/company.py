@@ -1,8 +1,9 @@
 """Company domain model — companies whose AI policies we track."""
 
+import re
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 
 class CompanyDocument(BaseModel):
@@ -19,6 +20,10 @@ class CompanyDocument(BaseModel):
     # promoted-to-canonical companies can be audited or rolled back
     # later. None for the seeded corpus.
     origin_user_id: str | None = None
+    # URL-safe identifier the frontend uses for `?company=<slug>` links.
+    # Read from companies.yaml when present, otherwise derived from the
+    # name (same rule the YAML writer uses) so it's always populated.
+    slug: str | None = None
 
     @field_validator("main_url", mode="before")
     @classmethod
@@ -35,3 +40,10 @@ class CompanyDocument(BaseModel):
         if v in ("", None):
             return None
         return v
+
+    @model_validator(mode="after")
+    def _default_slug(self) -> "CompanyDocument":
+        """Derive ``slug`` from ``name`` when storage didn't provide one."""
+        if not self.slug:
+            self.slug = re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
+        return self

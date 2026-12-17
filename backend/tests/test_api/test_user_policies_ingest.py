@@ -62,6 +62,26 @@ class _Opaque:
         )
 
 
+class _Settings:
+    """Fake Settings exposing only the canonical-update flag."""
+
+    def __init__(self, can_update_canonical: bool) -> None:
+        self.user_policies_can_update_canonical = can_update_canonical
+
+
+class _Validation:
+    def __init__(self, is_valid: bool, reason: str | None = None) -> None:
+        self.is_valid = is_valid
+        self.rejection_reason = reason
+
+
+def _accept_content(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bypass the content-quality gate for tests about other branches."""
+    monkeypatch.setattr(
+        up, "validate_content", lambda content, url, ptype: _Validation(True)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -76,6 +96,7 @@ class _Opaque:
 def test_promote_new_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     """New URL (no existing canonical) → scrape, upsert, return 'promoted'."""
     company = CompanyDocument(name="OpenAI", main_url="https://openai.com")
+    _accept_content(monkeypatch)
 
     monkeypatch.setattr(
         up,
@@ -198,9 +219,10 @@ def test_promote_failed_on_empty_markdown(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_promote_updated_when_hash_differs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Existing canonical with different hash → upsert, return 'updated'."""
+    """Existing canonical, different hash, flag on → upsert, 'updated'."""
     company = CompanyDocument(name="OpenAI", main_url="https://openai.com")
     existing = _Existing(doc_id="b" * 32, version=2)
+    _accept_content(monkeypatch)
 
     monkeypatch.setattr(
         up,
@@ -219,7 +241,7 @@ def test_promote_updated_when_hash_differs(monkeypatch: pytest.MonkeyPatch) -> N
         company=company,
         url="https://openai.com/privacy",
         policy_type="privacy",
-        settings=_Opaque("settings"),
+        settings=_Settings(can_update_canonical=True),
         storage=_Opaque("storage"),
         store=_Store(existing=existing),
     )
@@ -232,6 +254,7 @@ def test_promote_updated_when_hash_differs(monkeypatch: pytest.MonkeyPatch) -> N
 def test_promote_failed_when_upsert_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     """Storage/LLM failure inside _upsert_and_sync → return 'failed'."""
     company = CompanyDocument(name="OpenAI", main_url="https://openai.com")
+    _accept_content(monkeypatch)
 
     monkeypatch.setattr(
         up,
@@ -254,6 +277,70 @@ def test_promote_failed_when_upsert_raises(monkeypatch: pytest.MonkeyPatch) -> N
     )
 
     assert result == "failed"
+
+
+def test_promote_leaves_canonical_untouched_when_flag_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Existing canonical, different hash, flag off → no overwrite, 'unchanged'.
+
+    Mirrors /submit's degraded-mirror branch: the ingest stream then links
+    a mirror row to the untouched canonical policy.
+    """
+    company = CompanyDocument(name="OpenAI", main_url="https://openai.com")
+    existing = _Existing(doc_id="b" * 32, version=2)
+    _accept_content(monkeypatch)
+
+    monkeypatch.setattr(
+        up,
+        "scrape_single_url",
+        lambda url, s: _SR("# Tampered Policy\n" + "x" * 600, "a" * 32),
+    )
+    upsert_called: list[bool] = []
+    monkeypatch.setattr(
+        orch, "_upsert_and_sync", lambda *a, **k: upsert_called.append(True)
+    )
+
+    result = up._promote_one(
+        company=company,
+        url="https://openai.com/privacy",
+        policy_type="privacy",
+        settings=_Settings(can_update_canonical=False),
+        storage=_Opaque("storage"),
+        store=_Store(existing=existing),
+    )
+
+    assert result == "unchanged"
+    assert not upsert_called
+
+
+def test_promote_failed_when_content_invalid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Content that fails the quality gate is never written to the corpus."""
+    company = CompanyDocument(name="OpenAI", main_url="https://openai.com")
+
+    monkeypatch.setattr(
+        up,
+        "scrape_single_url",
+        lambda url, s: _SR("# 404 Page not found", "a" * 32),
+    )
+    upsert_called: list[bool] = []
+    monkeypatch.setattr(
+        orch, "_upsert_and_sync", lambda *a, **k: upsert_called.append(True)
+    )
+
+    result = up._promote_one(
+        company=company,
+        url="https://openai.com/privacy",
+        policy_type="privacy",
+        settings=_Settings(can_update_canonical=True),
+        storage=_Opaque("storage"),
+        store=_Store(existing=None),
+    )
+
+    assert result == "failed"
+    assert not upsert_called
 
 
 def test_ensure_company_creates_when_new():

@@ -359,6 +359,7 @@ export const appRouter = router({
           policy_summary: z.string().nullable().optional(),
           relevance_score: z.number(),
           company_name: z.string().optional(),
+          source_kind: z.string().optional(),
         })).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
@@ -1575,16 +1576,18 @@ export const appRouter = router({
         // company) are distinct rows. We pre-check to avoid a 23505
         // when the same scope already has the entry.
         const orgId = input.organization_id ?? null;
-        const existing = await ctx.supabase
+        let existingQuery = ctx.supabase
           .from('watchlist_entries')
           .select('id')
           .eq('user_id', ctx.user.id)
-          .eq('company_id', input.company_id)
-          .is('organization_id', orgId === null ? null : null)
-          .maybeSingle();
+          .eq('company_id', input.company_id);
+        existingQuery = orgId
+          ? existingQuery.eq('organization_id', orgId)
+          : existingQuery.is('organization_id', null);
+        const existing = await existingQuery.maybeSingle();
 
-        if (!orgId && existing.data) {
-          // Personal dup — just refresh added_at.
+        if (existing.data) {
+          // Same-scope dup — just refresh added_at.
           const { data, error } = await ctx.supabase
             .from('watchlist_entries')
             .update({ added_at: new Date().toISOString() })

@@ -1,12 +1,13 @@
 import "dotenv/config";
-import express from "express";
 import { createServer } from "http";
 import net from "net";
-import cookieParser from "cookie-parser";
-import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { appRouter } from "../routers";
-import { createContext } from "./context";
-import { serveStatic, setupVite } from "./vite";
+import { createApp } from "./app";
+import { serveStatic } from "./static";
+
+// The Express app is the default export so the Vercel function
+// (api/index.js) can use it directly as its request handler.
+const app = createApp();
+export default app;
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -28,28 +29,16 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 }
 
 async function startServer() {
-  const app = express();
   const server = createServer(app);
-  
-  // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
-  app.use(cookieParser());
-  
-  // NO Manus OAuth routes - using Clerk only
-  // Authentication is handled by Clerk on the frontend
-  
-  // tRPC API
-  app.use(
-    "/api/trpc",
-    createExpressMiddleware({
-      router: appRouter,
-      createContext,
-    })
-  );
-  
+
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
+    // Non-literal specifier so esbuild doesn't bundle ./vite (and with
+    // it `vite` + vite.config's plugins) into the production build.
+    const viteModulePath = "./vite";
+    const { setupVite } = (await import(
+      viteModulePath
+    )) as typeof import("./vite");
     await setupVite(app, server);
   } else {
     serveStatic(app);
@@ -67,4 +56,7 @@ async function startServer() {
   });
 }
 
-startServer().catch(console.error);
+// On Vercel the platform owns the HTTP server; only listen locally.
+if (!process.env.VERCEL) {
+  startServer().catch(console.error);
+}

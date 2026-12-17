@@ -148,7 +148,7 @@ def resolve_company(
             return ResolvedCompany(
                 matched=True,
                 name=str(c_name),
-                slug=_slugify(str(c_name)),
+                slug=str(getattr(c, "slug", None) or _slugify(str(c_name))),
                 category=str(c_category),
                 main_url=canonical_url,
             )

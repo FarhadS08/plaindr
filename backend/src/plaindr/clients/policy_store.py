@@ -123,6 +123,9 @@ class PolicyStore:
 
         self._companies: list[CompanyDocument] = []
         self._company_aliases: dict[str, UUID] = {}  # lowered alias -> company_id
+        # Raw alias lists as stored in companies.yaml, keyed by company id,
+        # so rewriting the YAML doesn't wipe them.
+        self._company_alias_lists: dict[UUID, list[str]] = {}
         self._companies_by_id: dict[UUID, CompanyDocument] = {}
 
         self._policies: dict[str, PolicyDocument] = {}  # source_url -> PolicyDocument
@@ -150,17 +153,28 @@ class PolicyStore:
         )
 
     def reload(self) -> None:
-        """Clear caches and re-load from storage."""
-        self._companies.clear()
-        self._company_aliases.clear()
-        self._companies_by_id.clear()
-        self._policies.clear()
-        self._policies_by_id.clear()
-        self._policies_by_company.clear()
-        self._diffs.clear()
-        self._diffs_by_id.clear()
-        self._loaded = False
-        self.load()
+        """Re-load from storage without ever exposing an empty cache.
+
+        Loading takes tens of seconds, so we build a complete fresh set of
+        structures off to the side and only swap them in once loading
+        succeeded. Concurrent queries keep reading the old corpus until
+        then; if loading raises, the old corpus stays in place.
+        """
+        fresh = type(self)(self._storage, self._settings)
+        fresh.load()
+        for attr in (
+            "_companies",
+            "_company_aliases",
+            "_company_alias_lists",
+            "_companies_by_id",
+            "_policies",
+            "_policies_by_id",
+            "_policies_by_company",
+            "_diffs",
+            "_diffs_by_id",
+            "_loaded",
+        ):
+            setattr(self, attr, getattr(fresh, attr))
 
     # ── Companies ────────────────────────────────────────────
 
@@ -225,17 +239,26 @@ class PolicyStore:
                 self._companies_by_id[c.id] = c
             self._company_aliases[c.name.lower()] = c.id
 
-        # Persist to storage as companies.yaml
+        # Persist to storage as companies.yaml. Aliases are preserved from
+        # the in-memory registry merged with whatever the current YAML holds
+        # (scripts/add_company_aliases.py edits the file directly, possibly
+        # after this process loaded it).
+        stored_aliases = self._read_stored_alias_lists()
         entries = []
         for c in self._companies:
-            slug = re.sub(r"[^a-z0-9]+", "-", c.name.lower()).strip("-")
+            slug = c.slug or re.sub(r"[^a-z0-9]+", "-", c.name.lower()).strip("-")
+            aliases = sorted(
+                set(self._company_alias_lists.get(c.id, []))
+                | set(stored_aliases.get(c.id, []))
+            )
+            self._company_alias_lists[c.id] = aliases
             entries.append({
                 "id": str(c.id),
                 "name": c.name,
                 "slug": slug,
                 "category": c.category,
                 "main_url": str(c.main_url) if c.main_url else "",
-                "aliases": [],
+                "aliases": aliases,
                 "origin_user_id": c.origin_user_id or "",
             })
 
@@ -249,6 +272,36 @@ class PolicyStore:
             content_type="text/yaml",
         )
         return len(companies)
+
+    def _read_stored_alias_lists(self) -> dict[UUID, list[str]]:
+        """Best-effort read of ``aliases`` per company id from companies.yaml.
+
+        Returns {} if the file is missing or unparseable — the in-memory
+        alias lists still apply in that case.
+        """
+        try:
+            raw = self._storage.download_text(
+                self._settings.policies_bucket, "companies.yaml"
+            )
+            entries = yaml.safe_load(raw)
+        except Exception:
+            logger.debug("Could not read companies.yaml for alias merge", exc_info=True)
+            return {}
+        if not isinstance(entries, list):
+            return {}
+        out: dict[UUID, list[str]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            aliases = entry.get("aliases") or []
+            if not isinstance(aliases, list):
+                continue
+            try:
+                cid = UUID(str(entry.get("id")))
+            except (ValueError, TypeError):
+                continue
+            out[cid] = [str(a) for a in aliases if a]
+        return out
 
     # ── Policies ─────────────────────────────────────────────
 
@@ -299,8 +352,21 @@ class PolicyStore:
         return set(self._policies_by_id.keys())
 
     def register_policy(self, doc: PolicyDocument) -> None:
-        """Add or update a policy in the in-memory cache (no upload)."""
+        """Add or update a policy in the in-memory cache (no upload).
+
+        A new version for an already-known ``source_url`` replaces the old
+        entry in every index, so queries never see both versions.
+        """
         source_key = str(doc.source_url)
+        old = self._policies.get(source_key)
+        if old is not None:
+            if self._policies_by_id.get(old.id) is old:
+                del self._policies_by_id[old.id]
+            bucket = self._policies_by_company.get(old.author_id)
+            if bucket is not None:
+                bucket[:] = [
+                    p for p in bucket if str(p.source_url) != source_key
+                ]
         self._policies[source_key] = doc
         self._policies_by_id[doc.id] = doc
         self._policies_by_company[doc.author_id].append(doc)
@@ -396,7 +462,9 @@ class PolicyStore:
 
                 # Index aliases (including the canonical name)
                 self._company_aliases[company.name.lower()] = company.id
-                for alias in entry.get("aliases", []):
+                aliases = [a for a in (entry.get("aliases") or []) if a]
+                self._company_alias_lists[company.id] = list(aliases)
+                for alias in aliases:
                     self._company_aliases[alias.lower()] = company.id
                 # Index slug if present
                 slug = entry.get("slug", "")

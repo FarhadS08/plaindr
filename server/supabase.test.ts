@@ -21,8 +21,8 @@ describe("Supabase Configuration", () => {
       throw new Error("Supabase credentials not configured");
     }
 
-    // Test connection by fetching the REST API health
-    const response = await fetch(`${url}/rest/v1/`, {
+    // Query a real table: Supabase rejects the anon key on the REST root.
+    const response = await fetch(`${url}/rest/v1/conversations?select=id&limit=1`, {
       headers: {
         apikey: key,
         Authorization: `Bearer ${key}`,

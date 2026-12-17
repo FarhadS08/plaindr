@@ -61,7 +61,9 @@ function InvitesCard({ orgId }: { orgId: string }) {
   const create = trpc.invites.create.useMutation({
     onSuccess: async inv => {
       toast.success(
-        inv.email ? `Invite sent to ${inv.email}` : "Invite link created",
+        inv.email
+          ? `Invite link created for ${inv.email} — copy it below and share it with them (no email is sent)`
+          : "Invite link created — copy it below and share it",
       );
       setEmail("");
       await utils.invites.list.invalidate({ organization_id: orgId });

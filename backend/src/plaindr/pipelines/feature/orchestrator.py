@@ -15,6 +15,7 @@ Supports three scraping backends via protocol-based architecture:
 - "hybrid" (default): Playwright first, Firecrawl fallback + agent/discovery
 """
 
+import contextlib
 import logging
 import re
 from contextlib import ExitStack
@@ -142,6 +143,10 @@ def _create_clients(
     - scraper: always available (Playwright, Firecrawl, or Hybrid)
     - agent: None if no Firecrawl API key (Tier 2 is skipped)
     - discovery: None if no Firecrawl API key (URL discovery is skipped)
+
+    If the Playwright browser can't be launched (e.g. browsers not
+    installed in the image) and a Firecrawl key is configured, we log a
+    warning and degrade to Firecrawl-only instead of crashing the scrape.
     """
     from plaindr.clients.firecrawl import FirecrawlClient
 
@@ -154,12 +159,26 @@ def _create_clients(
     # Playwright or Hybrid mode
     from plaindr.clients.playwright import PlaywrightClient
 
-    pw = PlaywrightClient(settings)
-    exit_stack.enter_context(pw)
-
     fc: FirecrawlClient | None = None
     if settings.firecrawl_api_key.get_secret_value():
         fc = FirecrawlClient(settings)
+
+    pw = PlaywrightClient(settings)
+    try:
+        exit_stack.enter_context(pw)
+    except Exception:
+        # A failed launch may leave the Playwright driver running.
+        with contextlib.suppress(Exception):
+            pw.__exit__(None, None, None)
+        if fc is None:
+            raise
+        logger.warning(
+            "Playwright launch failed (scraper_backend=%s) — falling back "
+            "to Firecrawl-only scraping",
+            backend,
+            exc_info=True,
+        )
+        return fc, fc, fc
 
     if backend == "hybrid" and fc is not None:
         from plaindr.clients.protocol import HybridScraper

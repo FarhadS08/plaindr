@@ -44,3 +44,14 @@ def test_missing_owner_rejected() -> None:
     with pytest.raises(HTTPException) as exc:
         _assert_owned_storage_path(row, "anything/x.md")
     assert exc.value.status_code == 404
+
+
+def test_shared_util_matches_router_guard() -> None:
+    """The retriever reuses the same predicate before downloading."""
+    from plaindr.utils.storage_path import is_owned_storage_path
+
+    row = {"user_id": "user-1", "organization_id": None}
+    assert is_owned_storage_path(row, "user-1/x.md")
+    assert not is_owned_storage_path(row, "user-1/../victim/x.md")
+    assert not is_owned_storage_path(row, "user-11/x.md")
+    assert not is_owned_storage_path({}, "x/y.md")

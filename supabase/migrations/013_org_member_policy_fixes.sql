@@ -34,8 +34,13 @@ drop policy if exists "admins update non-owner"  on organization_members;
 
 -- INSERT: only an existing admin/owner may add members directly. Users
 -- join via accept_invite() (SECURITY DEFINER), never a raw self-insert.
+-- Only owners may insert an owner row; otherwise an admin could add a
+-- second account of their own as owner and use it to demote the real one.
 create policy "admins add member" on organization_members
-  for insert with check (is_org_admin(organization_id));
+  for insert with check (
+    is_org_owner(organization_id)
+    OR (is_org_admin(organization_id) AND role <> 'owner')
+  );
 
 -- UPDATE (owners): may change any role, including ownership transfer.
 create policy "owners update member" on organization_members
@@ -61,6 +66,14 @@ create or replace function _forbid_last_owner_loss()
 declare
   remaining int;
 begin
+  -- Deleting the organization itself cascades to its member rows; the org
+  -- is going away, so losing the last owner is expected, not an error.
+  -- (Within the cascade the parent row is already gone.)
+  if tg_op = 'DELETE'
+     and not exists (select 1 from organizations where id = old.organization_id) then
+    return old;
+  end if;
+
   -- Only relevant when an existing owner stops being an owner.
   if old.role = 'owner'
      and (tg_op = 'DELETE' or new.role is distinct from 'owner') then

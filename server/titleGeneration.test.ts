@@ -3,10 +3,10 @@ import { generateConversationTitle, hasEnoughContextForTitle, ConversationMessag
 
 // Mock the LLM module
 vi.mock('./_core/llm', () => ({
-  invokeLLM: vi.fn()
+  askClaude: vi.fn()
 }));
 
-import { invokeLLM } from './_core/llm';
+import { askClaude } from './_core/llm';
 
 describe('Title Generation Service', () => {
   beforeEach(() => {
@@ -67,15 +67,9 @@ describe('Title Generation Service', () => {
     });
 
     it('should call LLM with proper prompt for valid messages', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: 'GDPR Compliance Overview'
-          }
-        }]
-      };
+      const mockResponse = 'GDPR Compliance Overview';
       
-      vi.mocked(invokeLLM).mockResolvedValue(mockResponse as any);
+      vi.mocked(askClaude).mockResolvedValue(mockResponse);
 
       const messages: ConversationMessage[] = [
         { role: 'user', content: 'What is GDPR?' },
@@ -84,20 +78,14 @@ describe('Title Generation Service', () => {
 
       const result = await generateConversationTitle(messages);
       
-      expect(invokeLLM).toHaveBeenCalledTimes(1);
+      expect(askClaude).toHaveBeenCalledTimes(1);
       expect(result).toBe('GDPR Compliance Overview');
     });
 
     it('should clean up title with quotes', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: '"AI Ethics Discussion"'
-          }
-        }]
-      };
+      const mockResponse = '"AI Ethics Discussion"';
       
-      vi.mocked(invokeLLM).mockResolvedValue(mockResponse as any);
+      vi.mocked(askClaude).mockResolvedValue(mockResponse);
 
       const messages: ConversationMessage[] = [
         { role: 'user', content: 'Tell me about AI ethics' },
@@ -109,15 +97,9 @@ describe('Title Generation Service', () => {
     });
 
     it('should remove trailing punctuation', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: 'Data Privacy Questions.'
-          }
-        }]
-      };
+      const mockResponse = 'Data Privacy Questions.';
       
-      vi.mocked(invokeLLM).mockResolvedValue(mockResponse as any);
+      vi.mocked(askClaude).mockResolvedValue(mockResponse);
 
       const messages: ConversationMessage[] = [
         { role: 'user', content: 'How do I handle user data?' },
@@ -129,15 +111,9 @@ describe('Title Generation Service', () => {
     });
 
     it('should truncate very long titles', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: 'This is a very long title that exceeds the maximum allowed length and should be truncated to ensure proper display in the UI'
-          }
-        }]
-      };
+      const mockResponse = 'This is a very long title that exceeds the maximum allowed length and should be truncated to ensure proper display in the UI';
       
-      vi.mocked(invokeLLM).mockResolvedValue(mockResponse as any);
+      vi.mocked(askClaude).mockResolvedValue(mockResponse);
 
       const messages: ConversationMessage[] = [
         { role: 'user', content: 'Complex question' },
@@ -150,7 +126,7 @@ describe('Title Generation Service', () => {
     });
 
     it('should fallback to first message on LLM error', async () => {
-      vi.mocked(invokeLLM).mockRejectedValue(new Error('API Error'));
+      vi.mocked(askClaude).mockRejectedValue(new Error('API Error'));
 
       const messages: ConversationMessage[] = [
         { role: 'user', content: 'What are OpenAI usage policies?' },
@@ -162,15 +138,9 @@ describe('Title Generation Service', () => {
     });
 
     it('should handle LLM returning empty content', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: ''
-          }
-        }]
-      };
+      const mockResponse = '';
       
-      vi.mocked(invokeLLM).mockResolvedValue(mockResponse as any);
+      vi.mocked(askClaude).mockResolvedValue(mockResponse);
 
       const messages: ConversationMessage[] = [
         { role: 'user', content: 'Test question' },
@@ -183,15 +153,9 @@ describe('Title Generation Service', () => {
     });
 
     it('should limit context to first 10 messages', async () => {
-      const mockResponse = {
-        choices: [{
-          message: {
-            content: 'Long Conversation Summary'
-          }
-        }]
-      };
+      const mockResponse = 'Long Conversation Summary';
       
-      vi.mocked(invokeLLM).mockResolvedValue(mockResponse as any);
+      vi.mocked(askClaude).mockResolvedValue(mockResponse);
 
       // Create 15 messages
       const messages: ConversationMessage[] = [];
@@ -205,11 +169,11 @@ describe('Title Generation Service', () => {
       await generateConversationTitle(messages);
       
       // Check that the LLM was called
-      expect(invokeLLM).toHaveBeenCalledTimes(1);
+      expect(askClaude).toHaveBeenCalledTimes(1);
       
       // Verify the prompt only contains first 10 messages
-      const callArgs = vi.mocked(invokeLLM).mock.calls[0][0];
-      const userPrompt = callArgs.messages.find(m => m.role === 'user')?.content as string;
+      const callArgs = vi.mocked(askClaude).mock.calls[0][0];
+      const userPrompt = callArgs.prompt;
       
       // Should contain Message 1 through Message 10, but not Message 11+
       expect(userPrompt).toContain('Message 1');

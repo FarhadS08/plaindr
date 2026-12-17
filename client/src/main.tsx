@@ -10,6 +10,22 @@ import { ClerkAuthProvider } from "./contexts/ClerkContext";
 
 const queryClient = new QueryClient();
 
+// Umami analytics — only load when both env vars are configured, so an
+// unset build never requests a literal "%VITE_ANALYTICS_ENDPOINT%/umami".
+const analyticsEndpoint = import.meta.env.VITE_ANALYTICS_ENDPOINT as
+  | string
+  | undefined;
+const analyticsWebsiteId = import.meta.env.VITE_ANALYTICS_WEBSITE_ID as
+  | string
+  | undefined;
+if (analyticsEndpoint && analyticsWebsiteId) {
+  const script = document.createElement("script");
+  script.defer = true;
+  script.src = `${analyticsEndpoint.replace(/\/$/, "")}/umami`;
+  script.dataset.websiteId = analyticsWebsiteId;
+  document.body.appendChild(script);
+}
+
 const handleUnauthorizedError = (error: unknown) => {
   if (!(error instanceof TRPCClientError)) return;
   console.error("[API Error]", error.message);

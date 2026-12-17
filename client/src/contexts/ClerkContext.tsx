@@ -27,6 +27,7 @@ import {
   useState,
 } from 'react';
 import { Link, useLocation } from 'wouter';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import {
@@ -77,6 +78,9 @@ function normalizeUser(u: User | null): AuthUser | null {
 export function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // Cached tRPC/React Query data belongs to the signed-in user; drop it
+  // on sign-out so the next user in this tab never sees it.
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     let alive = true;
@@ -85,7 +89,8 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setSession(data.session);
       setIsLoading(false);
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => {
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'SIGNED_OUT') queryClient.clear();
       setSession(s);
       setIsLoading(false);
     });
@@ -93,7 +98,7 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
       alive = false;
       data.subscription.unsubscribe();
     };
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo<AuthContextType>(
     () => ({
@@ -104,9 +109,10 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       signOut: async () => {
         await supabase.auth.signOut();
+        queryClient.clear();
       },
     }),
-    [session, isLoading],
+    [session, isLoading, queryClient],
   );
 
   return (

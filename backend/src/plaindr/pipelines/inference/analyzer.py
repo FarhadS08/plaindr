@@ -12,7 +12,7 @@ from plaindr.models.diff import PolicyChangeAnalysis
 
 logger = logging.getLogger(__name__)
 
-_MODEL = "claude-sonnet-4-20250514"
+_MODEL = "claude-sonnet-5-5"
 _MAX_DIFF_CHARS = 15_000
 
 _SYSTEM_PROMPT = """\
@@ -95,11 +95,13 @@ def _call_anthropic(prompt: str, settings: Settings) -> str:
     )
     response = client.messages.create(
         model=_MODEL,
-        max_tokens=1024,
+        max_tokens=1536,
         system=_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": prompt}],
+        # Thinking would use up the token limit.
+        thinking={"type": "between_tools"},
     )
-    return response.content[0].text
+    return "".join(b.text for b in response.content if b.type == "text")
 
 
 def _parse_response(raw_json: str) -> PolicyChangeAnalysis:
