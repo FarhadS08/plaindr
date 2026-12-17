@@ -22,6 +22,8 @@ class PolicyChangeAnalysis(BaseModel):
     key_changes: list[PolicyChangeItem]
     consequences: str
     risk_level: str  # "low", "medium", "high", "critical"
+    # False if only the page around the policy changed (menus, banners, widgets).
+    policy_changed: bool = True
 
 
 class DiffDocument(BaseModel):

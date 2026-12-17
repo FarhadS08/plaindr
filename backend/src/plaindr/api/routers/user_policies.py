@@ -608,6 +608,8 @@ def _run_canonical_update(
         # a storage/LLM outage is more important than the version bump.
         return "canonical_unchanged", None
 
+    if not dummy_result.policies_changed:
+        return "canonical_unchanged", None
     return "canonical_updated", diff_text
 
 

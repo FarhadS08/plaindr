@@ -115,7 +115,11 @@ def test_a_user_submission_cannot_replace_a_policy_with_another_page(
         source_url=URL, content=SAVED,
     )
     reading = SimpleNamespace(markdown=submitted, content_hash="1" * 32)
-    with patch.object(orch, "_upsert_and_sync") as save:
+
+    def count_change(*args: object) -> None:
+        args[-1].policies_changed += 1
+
+    with patch.object(orch, "_upsert_and_sync", side_effect=count_change) as save:
         got, _ = _run_canonical_update(
             canonical, reading, SimpleNamespace(), MagicMock(), MagicMock()
         )

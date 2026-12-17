@@ -96,6 +96,7 @@ class PipelineResult:
     policies_duplicate: int = 0
     diffs_computed: int = 0
     analyses_failed: int = 0
+    cosmetic_changes: int = 0
     errors: list[str] = field(default_factory=list)
     completeness_entries: list[CompletenessEntry] = field(default_factory=list)
 
@@ -112,7 +113,8 @@ class PipelineResult:
                 f"{self.wrong_page} of {self.tasks_total} pages showed something "
                 "other than the saved policy"
             )
-        if self.diffs_computed and self.analyses_failed >= self.diffs_computed:
+        analyzed = self.diffs_computed + self.cosmetic_changes
+        if analyzed and self.analyses_failed >= analyzed:
             return f"the AI analysis failed for all {self.diffs_computed} changes"
         return None
 
@@ -436,9 +438,8 @@ def _rescrape_user_policies(
                     continue
                 cleaned, new_hash = confirmed, md5_hash(confirmed)
 
-            meaning_changed = (
-                old_content is None
-                or semantic_hash(old_content) != semantic_hash(cleaned)
+            meaning_changed = old_content is None or bool(
+                compute_diff(old_content, cleaned)
             )
 
             # Re-upload the canonicalized bytes + refresh the hash in both
@@ -810,16 +811,22 @@ def _upsert_and_sync(
             result.policies_unchanged += 1
             return
 
-        # Content changed — archive old version, compute diff, overwrite
-        result.policies_changed += 1
-        doc = doc.model_copy(update={"version": existing.version + 1})
-
-        _archive_old_version(existing, company_slug, filename, storage)
-        _compute_and_store_diff(
-            existing, doc, company_slug, filename, settings, storage, store,
+        new_version = doc.model_copy(update={"version": existing.version + 1})
+        if _compute_and_store_diff(
+            existing, new_version, company_slug, filename, settings, storage, store,
             result, precomputed_hunks=hunks,
-        )
-        result.diffs_computed += 1
+        ):
+            _archive_old_version(existing, company_slug, filename, storage)
+            result.policies_changed += 1
+            result.diffs_computed += 1
+            doc = new_version
+        else:
+            # Keep the new copy, so the same difference isn't analysed (and
+            # paid for) again next week, but don't call it a new version.
+            logger.info("Only the page around it changed: %s", doc.source_url)
+            result.policies_unchanged += 1
+            result.cosmetic_changes += 1
+            doc = doc.model_copy(update={"version": existing.version})
     else:
         result.policies_new += 1
 
@@ -860,8 +867,11 @@ def _compute_and_store_diff(
     store: PolicyStore,
     result: PipelineResult,
     precomputed_hunks: list | None = None,
-) -> None:
+) -> bool:
     """Compute diff between old and new policy, run AI analysis, upload to archive.
+
+    Returns False, and stores nothing, if the analysis finds that only the
+    page around the policy changed.
 
     `precomputed_hunks` lets the caller pass in already-filtered hunks
     so we don't redo the diff work after the phantom-hunk guard.
@@ -896,6 +906,9 @@ def _compute_and_store_diff(
         result.analyses_failed += 1
         logger.exception("AI analysis failed for %s", old.source_url)
 
+    if analysis is not None and not analysis.policy_changed:
+        return False
+
     diff_doc = DiffDocument(
         id=f"{old.id}_{new.id}",
         source_url=old.source_url,
@@ -926,6 +939,7 @@ def _compute_and_store_diff(
         logger.exception(
             "Failed to upload diff analysis for %s: %s", old.source_url, e,
         )
+    return True
 
 
 def _write_completeness_report(
