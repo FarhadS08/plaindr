@@ -18,7 +18,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { formatRelativeTime, riskTone, type RiskLevel } from "./diff-helpers";
+import { formatRelativeTime, riskOf, riskTone } from "./diff-helpers";
 import { cn } from "@/lib/utils";
 
 /* ─────────────────────────────────────────────────────────────
@@ -211,8 +211,7 @@ function WatchlistRow({
   onRemove: () => void;
 }) {
   const [, setLocation] = useLocation();
-  const risk = (latest?.analysis?.risk_level as RiskLevel | undefined) ?? "low";
-  const tone = riskTone(risk);
+  const tone = riskTone(riskOf(latest));
   const headline = latest?.analysis?.summary?.trim()
     ? truncate(latest.analysis.summary, 110)
     : latest
@@ -230,6 +229,7 @@ function WatchlistRow({
         className="flex-1 min-w-0 flex items-start gap-3 text-left"
       >
         <span
+          title={latest ? `Risk: ${tone.label}` : undefined}
           className={cn(
             "h-1.5 w-1.5 rounded-full mt-1.5 shrink-0",
             latest ? tone.dot : "bg-muted",

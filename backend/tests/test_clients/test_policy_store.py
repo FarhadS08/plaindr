@@ -1,5 +1,6 @@
 """Tests for the in-memory PolicyStore backed by Supabase Storage."""
 
+import logging
 from datetime import UTC, date, datetime
 from unittest.mock import MagicMock
 from uuid import UUID
@@ -260,6 +261,23 @@ class TestLoadingKeepsWhatWasSaved:
         self, store: PolicyStore,
     ) -> None:
         assert "storage_path" not in store.list_policies()[0].model_dump()
+
+
+class TestDiffLoading:
+    def test_skipped_diff_is_logged_with_the_reason(
+        self,
+        mock_storage: MagicMock,
+        store: PolicyStore,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        mock_storage.list_files.return_value = [{"name": "acme/v1-to-v2.json"}]
+        # The mocked storage only knows companies.yaml.
+        with caplog.at_level(logging.WARNING):
+            store.reload()
+        assert store.get_recent_diffs() == []
+        skipped = [m for m in caplog.messages if "acme/v1-to-v2.json" in m]
+        assert len(skipped) == 1
+        assert "FileNotFoundError: acme/v1-to-v2.json" in skipped[0]
 
 
 class TestSelectPolicies:

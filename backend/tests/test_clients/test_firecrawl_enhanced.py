@@ -1,7 +1,16 @@
 """Tests for enhanced FirecrawlClient — iframe detection, pagination,
 policy URL filtering."""
 
-from plaindr.clients.firecrawl import _find_next_page_url, _is_policy_iframe
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from plaindr.clients.firecrawl import (
+    FirecrawlClient,
+    _find_next_page_url,
+    _is_policy_iframe,
+)
 
 
 class TestIsPolicyIframe:
@@ -66,3 +75,17 @@ class TestFindNextPageUrl:
         markdown = "Content.\n\n[NEXT](https://example.com/privacy/p2)"
         result = _find_next_page_url(markdown, "https://example.com/privacy")
         assert result == "https://example.com/privacy/p2"
+
+
+class TestLiveReads:
+    """Firecrawl answers with a copy of up to two days old unless told not to."""
+
+    @pytest.mark.parametrize("method", ["scrape", "scrape_with_actions"])
+    def test_never_a_stored_copy(self, method: str) -> None:
+        client = FirecrawlClient.__new__(FirecrawlClient)
+        client._app = MagicMock()
+        client._app.scrape.return_value = SimpleNamespace(
+            markdown="# Terms", actions=None, metadata=None,
+        )
+        getattr(client, method)("https://acme.com/terms")
+        assert client._app.scrape.call_args.kwargs["max_age"] == 0

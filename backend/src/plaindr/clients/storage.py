@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 import httpx
 from storage3.exceptions import StorageApiError
-from supabase import create_client
+from supabase import ClientOptions, create_client
 
 from plaindr.config import Settings
 
@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 # it wakes up. Waiting 1+2+4+8+16 = 31 s in total covers that.
 _MAX_ATTEMPTS = 6
 _RETRY_BASE_DELAY = 1.0  # seconds, doubles each retry
+_TIMEOUT = 20.0  # seconds, the Supabase library's own default
 
 
 def _status(exc: BaseException | None) -> int | None:
@@ -43,11 +44,16 @@ def is_not_found(exc: Exception) -> bool:
 
 
 def _is_transient(exc: Exception) -> bool:
-    """True for failures that usually pass if the request is sent again."""
+    """True for failures that usually pass if the request is sent again.
+
+    That includes every failure without an HTTP answer. Not all of those are
+    httpx errors: a connection that breaks while a file is being read can
+    surface as a raw error from the libraries underneath.
+    """
     if isinstance(exc, httpx.TransportError):
         return True
     status = _status(exc)
-    return status is not None and (status >= 500 or status in (408, 429))
+    return status is None or status >= 500 or status in (408, 429)
 
 
 def _with_retry[T](what: str, request: Callable[[], T]) -> T:
@@ -71,9 +77,15 @@ class SupabaseStorageClient:
     """Wrapper around the Supabase Python client for Storage operations."""
 
     def __init__(self, settings: Settings) -> None:
+        # The library would use HTTP/2, where all threads share one connection.
+        # httpx doesn't support that safely: parallel downloads break the
+        # connection, and then all of them fail. With HTTP/1.1 every parallel
+        # download has its own connection.
+        http = httpx.Client(http2=False, timeout=_TIMEOUT, follow_redirects=True)
         self._client = create_client(
             settings.supabase_url,
             settings.supabase_service_key.get_secret_value(),
+            ClientOptions(httpx_client=http),
         )
         self._policies_bucket = settings.policies_bucket
         self._archive_bucket = settings.archive_bucket
@@ -261,12 +273,12 @@ class SupabaseStorageClient:
             )
             time.sleep(0.5)
             for p in missed:
-                _, content = _fetch(p)
-                if content is not None:
-                    result[p] = content
-                else:
+                try:
+                    result[p] = self.download_text(self._policies_bucket, p)
+                except Exception as exc:
                     logger.warning(
-                        "Failed to download %s after retry — skipping", p
+                        "Failed to download %s after retry — skipping: %s: %s",
+                        p, type(exc).__name__, exc,
                     )
 
         logger.info(

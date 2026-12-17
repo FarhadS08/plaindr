@@ -158,6 +158,19 @@ def compute_diff(
     return hunks
 
 
+def changed_wording(old_content: str, new_content: str) -> tuple[set[str], set[str]]:
+    """The wording that is gone from the old version, and what is new.
+
+    Without images and link addresses, which can differ on every visit.
+    """
+    gone, new = set(), set()
+    for hunk in compute_diff(old_content, new_content):
+        for line in _changed_lines(hunk):
+            text = _LINK_TARGET_RE.sub("] ", _IMAGE_RE.sub("", line.content))
+            (gone if line.type == "removed" else new).add(normalize_for_meaning(text))
+    return gone, new
+
+
 def diff_to_unified_text(hunks: list[DiffHunk]) -> str:
     """Convert structured hunks back to unified diff text."""
     lines: list[str] = []
