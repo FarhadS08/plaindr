@@ -11,6 +11,7 @@ what scopes answers to their documents.
 """
 
 import logging
+import re
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -105,7 +106,9 @@ def look_up(
         len(result.sources),
         int((time.monotonic() - start) * 1000),
     )
-    return LookupResponse(answer=result.answer)
+    # The agent would read "[Source 1]" aloud.
+    spoken = re.sub(r"\s*\[Source[^\]]*\]", "", result.answer)
+    return LookupResponse(answer=spoken)
 
 
 @router.get("/health")

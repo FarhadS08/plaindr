@@ -158,6 +158,24 @@ def test_lookup_refuses_another_organization(
     assert lookups == []
 
 
+def test_lookup_leaves_out_source_labels(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent would read "[Source 1]" aloud."""
+    answer = "Yes [Source 2], in settings. Teams are opted out. [Source 1, Source 3]"
+    monkeypatch.setattr(
+        voice,
+        "query_voice",
+        lambda **_: RAGResponse(answer=answer, sources=[], intent="general"),
+    )
+    response = client.post(
+        "/api/voice/lookup", json={"question": "Can I opt out?"}, headers=_AUTH
+    )
+    assert response.json() == {
+        "answer": "Yes, in settings. Teams are opted out."
+    }
+
+
 def test_lookup_failure_hides_upstream_details(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
