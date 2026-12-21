@@ -10,7 +10,7 @@ from pydantic import SecretStr
 
 import plaindr.clients.firecrawl as firecrawl_mod
 import plaindr.clients.playwright as playwright_mod
-from plaindr.pipelines.feature.orchestrator import _create_clients
+from plaindr.pipelines.feature.scraper_clients import create_clients
 
 
 class _BrokenPlaywright:
@@ -42,7 +42,7 @@ def test_falls_back_to_firecrawl_when_launch_fails(
     monkeypatch.setattr(playwright_mod, "PlaywrightClient", _BrokenPlaywright)
 
     with ExitStack() as stack:
-        scraper, agent, discovery = _create_clients(_settings("fc-key"), stack)
+        scraper, agent, discovery = create_clients(_settings("fc-key"), stack)
 
     assert scraper is fc and agent is fc and discovery is fc
     assert _BrokenPlaywright.exited  # driver cleaned up after failed launch
@@ -53,4 +53,4 @@ def test_reraises_when_no_firecrawl_fallback(
 ) -> None:
     monkeypatch.setattr(playwright_mod, "PlaywrightClient", _BrokenPlaywright)
     with ExitStack() as stack, pytest.raises(RuntimeError):
-        _create_clients(_settings(""), stack)
+        create_clients(_settings(""), stack)

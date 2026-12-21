@@ -15,10 +15,13 @@ from storage3.exceptions import StorageApiError
 
 import plaindr.cli as cli
 import plaindr.pipelines.feature.orchestrator as orch
+import plaindr.pipelines.feature.policy_writer as writer
 from plaindr.clients.firecrawl import FirecrawlClient
 from plaindr.clients.policy_store import PolicyStore
 from plaindr.clients.protocol import HybridScraper
-from plaindr.pipelines.feature.orchestrator import PipelineResult, run_rescrape
+from plaindr.models.policy import PolicyDocument
+from plaindr.pipelines.feature.orchestrator import run_rescrape
+from plaindr.pipelines.feature.run_result import PipelineResult
 
 SETTINGS = SimpleNamespace(
     policies_bucket="policies",
@@ -84,20 +87,19 @@ class TestFailureReason:
         )
         assert "all 3" in (result.failure_reason() or "")
 
-    def test_failed_analysis_is_counted(self) -> None:
-        result = PipelineResult()
-        old = MagicMock(id="a", version=1)
-        new = MagicMock(id="b", version=2)
+    def test_failed_analysis_is_counted(
+        self, policy_document: PolicyDocument
+    ) -> None:
+        store, result = MagicMock(), PipelineResult()
+        store.get_policy_by_source_url.return_value = policy_document
+        store.get_company_name.return_value = "Acme"
+        changed = policy_document.model_copy(
+            update={"id": "1" * 32, "content": "We now sell your personal data."}
+        )
         rejected = RuntimeError("401")
-        with (
-            patch.object(orch, "analyze_policy_change", side_effect=rejected),
-            patch.object(orch, "DiffDocument", MagicMock()),
-        ):
-            orch._compute_and_store_diff(
-                old, new, "acme", "privacy.md", SETTINGS, MagicMock(), MagicMock(),
-                result=result, precomputed_hunks=[],
-            )
-        assert result.analyses_failed == 1
+        with patch.object(writer, "analyze_policy_change", side_effect=rejected):
+            writer.save_policy(changed, SETTINGS, MagicMock(), store, result)
+        assert (result.analyses_failed, result.policies_changed) == (1, 1)
 
 
 class TestExitCode:
@@ -144,9 +146,9 @@ class TestOutOfCredits:
         with (
             patch.object(orch, "SupabaseStorageClient", MagicMock()),
             patch.object(orch, "PolicyStore", lambda *_: store),
-            patch.object(orch, "_create_clients", lambda *_: (scraper,) * 3),
-            patch.object(orch, "_write_completeness_report", MagicMock()),
-            patch.object(orch, "_rescrape_user_policies") as self.user_policies,
+            patch.object(orch, "create_clients", lambda *_: (scraper,) * 3),
+            patch.object(orch, "write_completeness_report", MagicMock()),
+            patch.object(orch, "rescrape_user_policies") as self.user_policies,
         ):
             return run_rescrape(SETTINGS)
 

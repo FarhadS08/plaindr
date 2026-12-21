@@ -8,13 +8,10 @@ canonical path's semantic-equivalence guard.
 
 from unittest.mock import patch
 
-import plaindr.clients.supabase_table as supabase_table_mod
-import plaindr.pipelines.feature.orchestrator as orch
-from plaindr.pipelines.feature.orchestrator import (
-    PipelineResult,
-    _rescrape_user_policies,
-)
-from plaindr.pipelines.feature.scraper import ScrapeResult
+import plaindr.pipelines.feature.second_reading as second_reading
+import plaindr.pipelines.feature.user_policy_rescrape as user_rescrape
+from plaindr.pipelines.feature.run_result import PipelineResult
+from plaindr.pipelines.feature.scraper import ScrapeErrorType, ScrapeResult
 from plaindr.utils.hashing import md5_hash
 
 
@@ -49,10 +46,25 @@ class _FakeStorage:
         self.files[f"{owner}/{filename}"] = content
 
 
+def _check_all(table: _FakeTable, storage: _FakeStorage, scrape_task) -> PipelineResult:
+    result = PipelineResult()
+    with (
+        patch.object(user_rescrape, "SupabaseTableClient", lambda settings: table),
+        patch.object(user_rescrape, "scrape_task", scrape_task),
+        patch.object(user_rescrape, "clean_markdown", lambda md: md),
+        patch.object(second_reading, "scrape_task", scrape_task),
+        patch.object(second_reading, "clean_markdown", lambda md: md),
+    ):
+        user_rescrape.rescrape_user_policies(
+            settings=None, scraper=object(), agent=None, storage=storage, result=result
+        )
+    return result
+
+
 def _run(
     rows: list[dict], files: dict[str, str], scrapes: dict[str, str]
 ) -> tuple[_FakeTable, _FakeStorage]:
-    """Drive _rescrape_user_policies with fakes. `scrapes` maps url -> new markdown."""
+    """Drive rescrape_user_policies with fakes. `scrapes` maps url -> new markdown."""
     table = _FakeTable(rows)
     storage = _FakeStorage(files)
 
@@ -61,21 +73,7 @@ def _run(
             task=task, raw_markdown=scrapes[task.policy_url], success=True
         )
 
-    with (
-        patch.object(
-            supabase_table_mod, "SupabaseTableClient", lambda settings: table
-        ),
-        patch.object(orch, "scrape_task", fake_scrape_task),
-        patch.object(orch, "clean_markdown", lambda md: md),
-    ):
-        _rescrape_user_policies(
-            settings=None,
-            scraper=object(),
-            agent=None,
-            storage=storage,
-            store=None,
-            result=PipelineResult(),
-        )
+    _check_all(table, storage, fake_scrape_task)
     return table, storage
 
 
@@ -157,21 +155,36 @@ def test_unreadable_old_copy_falls_back_to_changed():
     def fake_scrape_task(scraper, task, agent=None):
         return ScrapeResult(task=task, raw_markdown=new_raw, success=True)
 
-    with (
-        patch.object(
-            supabase_table_mod, "SupabaseTableClient", lambda settings: table
-        ),
-        patch.object(orch, "scrape_task", fake_scrape_task),
-        patch.object(orch, "clean_markdown", lambda md: md),
-    ):
-        _rescrape_user_policies(
-            settings=None,
-            scraper=object(),
-            agent=None,
-            storage=storage,
-            store=None,
-            result=PipelineResult(),
-        )
+    _check_all(table, storage, fake_scrape_task)
 
     # Can't verify meaning → fail safe to "updated" rather than hide a change.
     assert table.updated["row-blind"] == (md5_hash(new_raw), "updated")
+
+
+def test_one_unreadable_page_does_not_stop_the_others():
+    text = _text("30 days.")
+    rows = [_row(n, f"https://{n}.com/privacy", text, f"o/{n}.md") for n in ("a", "b")]
+    table = _FakeTable(rows)
+
+    def scrape(scraper, task, agent=None):
+        if "a.com" in task.policy_url:
+            return ScrapeResult(task=task, raw_markdown="", success=False, error="404")
+        return ScrapeResult(task=task, raw_markdown=text, success=True)
+
+    _check_all(table, _FakeStorage({}), scrape)
+    assert table.status == {"a": "failed", "b": "unchanged"}
+
+
+def test_without_credits_no_page_is_marked_as_failed():
+    rows = [_row(n, f"https://{n}.com/privacy", "x", f"o/{n}.md") for n in ("a", "b")]
+    table = _FakeTable(rows)
+
+    def scrape(scraper, task, agent=None):
+        return ScrapeResult(
+            task=task, raw_markdown="", success=False, error="no credits",
+            error_type=ScrapeErrorType.OUT_OF_CREDITS,
+        )
+
+    result = _check_all(table, _FakeStorage({}), scrape)
+    assert result.out_of_credits
+    assert table.status == {}

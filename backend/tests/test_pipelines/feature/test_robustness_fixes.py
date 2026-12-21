@@ -6,12 +6,12 @@ from uuid import uuid4
 
 from plaindr.pipelines.feature.content_validator import validate_content
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
-from plaindr.pipelines.feature.orchestrator import (
+from plaindr.pipelines.feature.refiner import clean_markdown
+from plaindr.pipelines.feature.run_result import (
     CompletenessEntry,
     PipelineResult,
-    _write_completeness_report,
+    write_completeness_report,
 )
-from plaindr.pipelines.feature.refiner import clean_markdown
 from plaindr.pipelines.feature.scraper import (
     ScrapeErrorType,
     _classify_error,
@@ -272,11 +272,11 @@ class TestCompletenessReport:
             ],
         )
         with patch(
-            "plaindr.pipelines.feature.orchestrator.Path",
+            "plaindr.pipelines.feature.run_result.Path",
             return_value=tmp_path / "logs" / "completeness",
         ):
             # Call directly with patched path
-            report_path = _write_completeness_report(result, "test")
+            report_path = write_completeness_report(result, "test")
 
         assert report_path is not None
         content = report_path.read_text()
@@ -292,5 +292,5 @@ class TestCompletenessReport:
             tasks_total=5,
             scrape_success=5,
         )
-        report_path = _write_completeness_report(result, "test")
+        report_path = write_completeness_report(result, "test")
         assert report_path is None

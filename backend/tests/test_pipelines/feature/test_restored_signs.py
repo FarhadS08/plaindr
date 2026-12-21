@@ -10,11 +10,11 @@ from uuid import uuid4
 
 import pytest
 
-import plaindr.pipelines.feature.orchestrator as orch
+import plaindr.pipelines.feature.policy_writer as writer
 from plaindr.models.diff import PolicyChangeAnalysis
 from plaindr.models.policy import PolicyDocument
-from plaindr.pipelines.feature.orchestrator import PipelineResult
 from plaindr.pipelines.feature.refiner import clean_markdown
+from plaindr.pipelines.feature.run_result import PipelineResult
 from plaindr.utils.hashing import md5_hash
 
 PAGE = "# Terms\n\nAcme costs €10 a month. Our data officer is José García."
@@ -38,8 +38,8 @@ def _weekly_check(saved: PolicyDocument, page: str):
         summary="s", key_changes=[], consequences="c", risk_level="low",
         policy_changed=True,
     )
-    with patch.object(orch, "analyze_policy_change", return_value=analysis) as claude:
-        orch._upsert_and_sync(
+    with patch.object(writer, "analyze_policy_change", return_value=analysis) as claude:
+        writer.save_policy(
             saved.model_copy(update={"id": md5_hash(cleaned), "content": cleaned}),
             SimpleNamespace(policies_bucket="policies"), storage, store, result,
         )

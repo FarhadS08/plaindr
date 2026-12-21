@@ -12,8 +12,9 @@ from uuid import uuid4
 import pytest
 
 import plaindr.pipelines.feature.orchestrator as orch
+import plaindr.pipelines.feature.second_reading as second_reading
 from plaindr.models.policy import PolicyDocument
-from plaindr.pipelines.feature.orchestrator import PipelineResult
+from plaindr.pipelines.feature.run_result import PipelineResult
 from plaindr.pipelines.feature.scraper import ScrapeResult
 
 CLAUSES = [
@@ -49,7 +50,8 @@ def _recheck(first: str, second: str | Exception, saved: str = SAVED):
     ])
     with (
         patch.object(orch, "scrape_task", read),
-        patch.object(orch, "_upsert_and_sync") as save,
+        patch.object(second_reading, "scrape_task", read),
+        patch.object(orch, "save_policy") as save,
     ):
         orch._rescrape_policy(
             policy, MagicMock(), MagicMock(), SimpleNamespace(), MagicMock(),

@@ -46,6 +46,8 @@ from plaindr.clients.storage import SupabaseStorageClient
 from plaindr.clients.supabase_table import SupabaseTableClient
 from plaindr.config import Settings
 from plaindr.pipelines.feature.content_validator import validate_content
+from plaindr.pipelines.feature.policy_writer import save_policy
+from plaindr.pipelines.feature.run_result import PipelineResult
 from plaindr.pipelines.feature.single_scrape import scrape_single_url
 from plaindr.utils.similarity import same_document
 from plaindr.utils.storage_path import is_owned_storage_path
@@ -549,16 +551,12 @@ def _run_canonical_update(
 ) -> tuple[str, str | None]:
     """Apply a user submission as a canonical version bump.
 
-    Reuses the existing orchestrator helper that archives the old
+    Uses the same function as the weekly run, which archives the old
     version, computes and uploads the diff, runs AI analysis, and
     registers the new document in the cache. Returns a tuple of
     (mode, diff_text).
     """
     from plaindr.models.policy import PolicyDocument
-    from plaindr.pipelines.feature.orchestrator import (
-        PipelineResult,
-        _upsert_and_sync,
-    )
     from plaindr.pipelines.inference.differ import (
         compute_diff,
         diff_to_unified_text,
@@ -585,7 +583,7 @@ def _run_canonical_update(
         policy_type=canonical.policy_type,
         source_url=canonical.source_url,
         content=scrape_result.markdown,
-        version=canonical.version,  # _upsert_and_sync bumps this
+        version=canonical.version,  # save_policy bumps this
         effective_date=canonical.effective_date,
         previous_version_id=canonical.id,
     )
@@ -597,7 +595,7 @@ def _run_canonical_update(
 
     dummy_result = PipelineResult()
     try:
-        _upsert_and_sync(new_doc, settings, storage, store, dummy_result)
+        save_policy(new_doc, settings, storage, store, dummy_result)
     except Exception:
         logger.exception(
             "Canonical update via user submission failed for %s",
@@ -638,10 +636,6 @@ def _promote_one(
     pipeline applies before anything is written to the corpus.
     """
     from plaindr.models.policy import PolicyDocument
-    from plaindr.pipelines.feature.orchestrator import (
-        PipelineResult,
-        _upsert_and_sync,
-    )
 
     sr = scrape_single_url(url, settings)
     if sr.error or sr.markdown is None or sr.content_hash is None:
@@ -678,7 +672,7 @@ def _promote_one(
             version=(existing.version if existing else 1),
             previous_version_id=(existing.id if existing else None),
         )
-        _upsert_and_sync(doc, settings, storage, store, PipelineResult())
+        save_policy(doc, settings, storage, store, PipelineResult())
     except Exception:
         logger.exception("Promotion upsert failed for %s", url)
         return "failed"

@@ -6,9 +6,11 @@ from uuid import uuid4
 
 import pytest
 
+import plaindr.api.routers.user_policies as user_policies
 import plaindr.pipelines.feature.orchestrator as orch
+import plaindr.pipelines.feature.second_reading as second_reading
 from plaindr.models.policy import PolicyDocument
-from plaindr.pipelines.feature.orchestrator import PipelineResult
+from plaindr.pipelines.feature.run_result import PipelineResult
 from plaindr.pipelines.feature.scraper import ScrapeResult
 
 URL = "https://acme.com/legal/terms"
@@ -38,14 +40,14 @@ def _rescrape(clicked: str, plain: str, homepage: str = HOMEPAGE):
     scraper = MagicMock()
     scraper.scrape.side_effect = lambda url: pages[url.rstrip("/")]
     result = PipelineResult()
+
+    def read(_scraper: object, task: object, agent: object = None) -> ScrapeResult:
+        return ScrapeResult(task=task, raw_markdown=clicked, success=True)
+
     with (
-        patch.object(
-            orch, "scrape_task",
-            lambda _s, task, agent=None: ScrapeResult(
-                task=task, raw_markdown=clicked, success=True
-            ),
-        ),
-        patch.object(orch, "_upsert_and_sync") as save,
+        patch.object(orch, "scrape_task", read),
+        patch.object(second_reading, "scrape_task", read),
+        patch.object(orch, "save_policy") as save,
     ):
         orch._rescrape_policy(
             policy, scraper, None, SimpleNamespace(), MagicMock(), MagicMock(), result
@@ -91,7 +93,7 @@ def test_otherwise_the_saved_policy_stays(clicked: str, plain: str) -> None:
 def test_a_failed_second_reading_does_not_stop_the_run() -> None:
     scraper = MagicMock()
     scraper.scrape.side_effect = TimeoutError("page took too long")
-    assert orch._scrape_again(scraper, URL) == ""
+    assert second_reading._scrape_again(scraper, URL) == ""
 
 
 def test_wrong_pages_everywhere_mark_the_run_as_failed() -> None:
@@ -108,8 +110,6 @@ def test_wrong_pages_everywhere_mark_the_run_as_failed() -> None:
 def test_a_user_submission_cannot_replace_a_policy_with_another_page(
     submitted: str, mode: str
 ) -> None:
-    from plaindr.api.routers.user_policies import _run_canonical_update
-
     canonical = PolicyDocument(
         id="0" * 32, author_id=uuid4(), title="Acme", policy_type="terms",
         source_url=URL, content=SAVED,
@@ -119,8 +119,8 @@ def test_a_user_submission_cannot_replace_a_policy_with_another_page(
     def count_change(*args: object) -> None:
         args[-1].policies_changed += 1
 
-    with patch.object(orch, "_upsert_and_sync", side_effect=count_change) as save:
-        got, _ = _run_canonical_update(
+    with patch.object(user_policies, "save_policy", side_effect=count_change) as save:
+        got, _ = user_policies._run_canonical_update(
             canonical, reading, SimpleNamespace(), MagicMock(), MagicMock()
         )
     assert got == mode
