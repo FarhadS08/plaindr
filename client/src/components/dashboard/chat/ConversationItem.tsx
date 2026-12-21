@@ -21,7 +21,7 @@ export function ConversationItem({
         "relative w-full border-l-2 transition-colors group",
         active
           ? "bg-background border-primary"
-          : "border-transparent hover:bg-background/60",
+          : "border-transparent hover:bg-background/60"
       )}
     >
       <button
@@ -32,7 +32,9 @@ export function ConversationItem({
         <div
           className={cn(
             "text-[12.5px] leading-tight break-words line-clamp-2",
-            active ? "font-semibold text-foreground" : "font-medium text-foreground/90",
+            active
+              ? "font-semibold text-foreground"
+              : "font-medium text-foreground/90"
           )}
         >
           {title}
@@ -41,7 +43,7 @@ export function ConversationItem({
           <span
             className={cn(
               "h-1 w-1 rounded-full",
-              active ? "bg-primary" : "bg-muted-foreground/40",
+              active ? "bg-primary" : "bg-muted-foreground/40"
             )}
           />
           <span className="text-[10px] text-muted-foreground font-mono uppercase tracking-wide">
@@ -60,7 +62,7 @@ export function ConversationItem({
         className={cn(
           "absolute top-1.5 right-1.5 h-6 w-6 grid place-items-center rounded",
           "text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10",
-          "opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity",
+          "opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
         )}
       >
         <Trash2 className="h-3.5 w-3.5" />

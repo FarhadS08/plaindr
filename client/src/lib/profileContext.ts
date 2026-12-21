@@ -1,13 +1,32 @@
+import { MAX_QUESTION_CHARS } from "./api";
+
+type Profile = Record<string, unknown>;
+
+// Less room than this isn't worth a cut-off sentence.
+const MIN_CONTEXT_CHARS = 40;
+
 /**
- * Fold the user's org profile into a tight context line that gets
- * prepended to every outbound query. Returns "" when there's nothing
- * worth adding, so the user's question stays unchanged for people
- * who haven't filled in a profile. Kept to one line so the prompt
- * cache line still fits cleanly.
+ * Put the organization's needs in front of a question, so that "is X HIPAA
+ * compliant for us?" is answered for this organization. Only the answer
+ * service sees this; the saved question stays as asked. The service limits a
+ * question's length, so the context gets shortened or dropped to fit.
  */
-export function formatProfileContext(
-  profile: { [k: string]: unknown } | null | undefined,
+export function withProfileContext(
+  question: string,
+  profile: Profile | null | undefined
 ): string {
+  const context = formatProfileContext(profile);
+  const room = MAX_QUESTION_CHARS - question.length - "\n\n".length;
+  if (!context || room < MIN_CONTEXT_CHARS) return question;
+  const fitted =
+    context.length <= room
+      ? context
+      : `${context.slice(0, room - 2).trimEnd()}…]`;
+  return `${fitted}\n\n${question}`;
+}
+
+/** The profile in one line, or "" when it says nothing useful. */
+function formatProfileContext(profile: Profile | null | undefined): string {
   if (!profile) return "";
   const parts: string[] = [];
   const industry = profile.industry as string | undefined;
@@ -19,8 +38,10 @@ export function formatProfileContext(
 
   if (orgName) parts.push(`Organization: ${orgName}`);
   if (industry) parts.push(`Industry: ${industry}`);
-  if (compliance.length) parts.push(`Required compliance: ${compliance.join(", ")}`);
-  if (residency && residency !== "any") parts.push(`Data residency: ${residency}`);
+  if (compliance.length)
+    parts.push(`Required compliance: ${compliance.join(", ")}`);
+  if (residency && residency !== "any")
+    parts.push(`Data residency: ${residency}`);
   if (orgNotes && orgNotes.trim()) {
     parts.push(`Notes: ${orgNotes.trim().slice(0, 400)}`);
   }

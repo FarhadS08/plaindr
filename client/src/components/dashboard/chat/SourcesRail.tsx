@@ -194,7 +194,7 @@ function SourceTile({
             ? "border-primary/60"
             : lastCited
               ? "border-primary/40 ring-1 ring-primary/15"
-              : "border-border",
+              : "border-border"
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -203,7 +203,7 @@ function SourceTile({
             "flex-shrink-0 h-5 w-5 rounded grid place-items-center text-[10px] font-mono font-semibold transition-colors",
             highlighted || hovered
               ? "bg-primary text-primary-foreground"
-              : "bg-muted text-foreground border border-border group-hover:bg-primary/10",
+              : "bg-muted text-foreground border border-border group-hover:bg-primary/10"
           )}
         >
           {index}
@@ -213,7 +213,7 @@ function SourceTile({
             <div
               className={cn(
                 "text-[12.5px] font-semibold tracking-tight leading-tight break-words",
-                hovered && "underline underline-offset-2",
+                hovered && "underline underline-offset-2"
               )}
             >
               {company}
@@ -281,7 +281,8 @@ function StreamDots() {
 }
 
 function inferPolicyType(s: QuerySource): string | null {
-  const hay = `${s.source_url} ${s.section_heading ?? ""} ${s.policy_summary ?? ""}`.toLowerCase();
+  const hay =
+    `${s.source_url} ${s.section_heading ?? ""} ${s.policy_summary ?? ""}`.toLowerCase();
   if (hay.includes("privacy")) return "privacy";
   if (hay.includes("terms")) return "tos";
   if (hay.includes("security")) return "security";

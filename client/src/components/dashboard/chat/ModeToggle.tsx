@@ -1,13 +1,14 @@
 import type { ComponentType } from "react";
 import { Keyboard, Mic } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { AskMode } from "./types";
 
 export function ModeToggle({
   mode,
   onChange,
 }: {
-  mode: "voice" | "text";
-  onChange: (m: "voice" | "text") => void;
+  mode: AskMode;
+  onChange: (mode: AskMode) => void;
 }) {
   return (
     <div
@@ -52,7 +53,7 @@ function ModeTab({
         "inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-medium transition-colors",
         active
           ? "bg-background text-foreground shadow-sm"
-          : "text-muted-foreground hover:text-foreground",
+          : "text-muted-foreground hover:text-foreground"
       )}
     >
       <Icon className="h-3 w-3" />

@@ -7,3 +7,5 @@ export type Message = {
   created_at: string;
   sources?: QuerySource[];
 };
+
+export type AskMode = "voice" | "text";

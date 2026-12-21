@@ -1,131 +1,97 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { VoiceSession, type VoiceStatus } from "@/lib/voiceSession";
+import {
+  VoiceSession,
+  type ScreenContent,
+  type VoiceStatus,
+} from "@/lib/voiceSession";
 
 export type VoiceAgentStatus = VoiceStatus;
 
-export interface TranscriptEntry {
-  role: "user" | "assistant";
-  content: string;
-  timestamp: Date;
-}
-
 export interface UseVoiceAgentOptions {
-  /**
-   * Fires once per transcribed user utterance. The ChatWorkspace uses this
-   * to drive the normal text pipeline (DB persistence, streamed answer,
-   * citations, Fact Grid) alongside the shorter spoken reply: one LLM call
-   * for audio, one for visuals.
-   */
-  onUserTranscript?: (text: string) => void;
   /** Active org, so spoken answers can draw on that org's documents. */
-  organizationId?: string | null;
+  organizationId: string | null;
+  /** What the user is looking at, so that "read me that" works. */
+  screen: ScreenContent | null;
+  /** The agent looks something up: time to write the answer on screen. */
+  onLookup: (question: string) => void;
 }
 
 export interface UseVoiceAgentReturn {
   status: VoiceAgentStatus;
   isSessionActive: boolean;
-  transcript: TranscriptEntry[];
+  /** The last thing the agent heard the user say. */
+  lastHeard: string | null;
   error: string | null;
-  toggleSession: () => Promise<void>;
-  clearTranscript: () => void;
+  /** Start talking, hang up, or give up on connecting. */
+  toggleSession: () => void;
 }
 
 export function useVoiceAgent({
-  onUserTranscript,
-  organizationId = null,
-}: UseVoiceAgentOptions = {}): UseVoiceAgentReturn {
+  organizationId,
+  screen,
+  onLookup,
+}: UseVoiceAgentOptions): UseVoiceAgentReturn {
   const [status, setStatus] = useState<VoiceAgentStatus>("idle");
   const [isSessionActive, setIsSessionActive] = useState(false);
-  const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  const [lastHeard, setLastHeard] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const sessionRef = useRef<VoiceSession | null>(null);
-  const onUserTranscriptRef = useRef(onUserTranscript);
-
+  const onLookupRef = useRef(onLookup);
   useEffect(() => {
-    onUserTranscriptRef.current = onUserTranscript;
-  }, [onUserTranscript]);
+    onLookupRef.current = onLookup;
+  });
 
-  const addEntry = useCallback(
-    (role: TranscriptEntry["role"], content: string) => {
-      setTranscript(prev => [
-        ...prev,
-        { role, content, timestamp: new Date() },
-      ]);
-    },
-    []
-  );
-
-  const fail = useCallback((message: string) => {
+  /** Forget the session, whoever ended it. */
+  const settle = useCallback((next: "idle" | "error", message?: string) => {
     sessionRef.current = null;
-    setError(message);
-    setStatus("error");
+    setStatus(next);
+    setError(message ?? null);
     setIsSessionActive(false);
   }, []);
 
   const startSession = useCallback(async () => {
-    if (sessionRef.current) return;
-    setError(null);
-    setStatus("connecting");
     const session = new VoiceSession({
       organizationId,
       onStatus: setStatus,
-      onUserText: text => {
-        addEntry("user", text);
-        onUserTranscriptRef.current?.(text);
-      },
-      onAssistantText: text => addEntry("assistant", text),
-      onError: fail,
-      onEnded: () => {
-        sessionRef.current = null;
-        setStatus("idle");
-        setIsSessionActive(false);
-      },
+      onUserText: setLastHeard,
+      onLookup: question => onLookupRef.current(question),
+      onError: message => settle("error", message),
+      onEnded: () => settle("idle"),
     });
     sessionRef.current = session;
+    setStatus("connecting");
+    setError(null);
+    setLastHeard(null);
     try {
       await session.start();
-      if (sessionRef.current !== session) return; // stopped while starting
-      setIsSessionActive(true);
+      if (sessionRef.current === session) setIsSessionActive(true);
     } catch (err) {
-      session.stop();
-      if (sessionRef.current !== session) return;
-      fail(
+      if (sessionRef.current !== session) return; // stopped while connecting
+      settle(
+        "error",
         err instanceof Error ? err.message : "Failed to start voice session"
       );
     }
-  }, [addEntry, fail, organizationId]);
+  }, [organizationId, settle]);
 
   const stopSession = useCallback(() => {
-    sessionRef.current?.stop();
-    sessionRef.current = null;
-    setStatus("idle");
-    setIsSessionActive(false);
-  }, []);
+    if (!sessionRef.current) return;
+    sessionRef.current.stop();
+    settle("idle");
+  }, [settle]);
 
-  const toggleSession = useCallback(async () => {
-    if (isSessionActive) {
-      stopSession();
-    } else {
-      await startSession();
-    }
-  }, [isSessionActive, startSession, stopSession]);
+  const toggleSession = useCallback(() => {
+    if (sessionRef.current) stopSession();
+    else void startSession();
+  }, [startSession, stopSession]);
 
-  const clearTranscript = useCallback(() => setTranscript([]), []);
+  useEffect(() => {
+    if (isSessionActive && screen) sessionRef.current?.describeScreen(screen);
+  }, [isSessionActive, screen]);
 
   // A session's answers are scoped to the org it started in.
-  useEffect(() => {
-    if (sessionRef.current) stopSession();
-  }, [organizationId, stopSession]);
+  useEffect(() => stopSession, [organizationId, stopSession]);
 
-  useEffect(() => () => sessionRef.current?.stop(), []);
-
-  return {
-    status,
-    isSessionActive,
-    transcript,
-    error,
-    toggleSession,
-    clearTranscript,
-  };
+  return { status, isSessionActive, lastHeard, error, toggleSession };
 }

@@ -14,7 +14,10 @@ export function MessageRow({
   index,
 }: {
   message: Message;
-  citationCtx: { onCitationClick: (n: number) => void; onCitationHover: (n: number | null) => void };
+  citationCtx: {
+    onCitationClick: (n: number) => void;
+    onCitationHover: (n: number | null) => void;
+  };
   isStreaming: boolean;
   onJumpToPrompt?: () => void;
   onFollowUpPick?: (prompt: string) => void;

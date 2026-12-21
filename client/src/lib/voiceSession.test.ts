@@ -1,19 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Conversation } from "@elevenlabs/client";
-import { api } from "@/lib/api";
-import { VoiceSession } from "@/lib/voiceSession";
+import { api } from "./api";
+import { VoiceSession } from "./voiceSession";
 
 // Real ones need a browser, a microphone and a signed-in user.
 vi.mock("@elevenlabs/client", () => ({
   Conversation: { startSession: vi.fn() },
 }));
-vi.mock("@/lib/api", () => ({
+vi.mock("./api", () => ({
   api: { startVoiceSession: vi.fn(), lookUpPolicy: vi.fn() },
 }));
 
 type Options = Parameters<typeof Conversation.startSession>[0];
 
 const endSession = vi.fn(async () => {});
+const sendContextualUpdate = vi.fn();
 const events: string[] = [];
 
 function createSession(organizationId: string | null = null) {
@@ -21,7 +22,7 @@ function createSession(organizationId: string | null = null) {
     organizationId,
     onStatus: status => events.push(`status:${status}`),
     onUserText: text => events.push(`user:${text}`),
-    onAssistantText: text => events.push(`assistant:${text}`),
+    onLookup: question => events.push(`lookup:${question}`),
     onError: message => events.push(`error:${message}`),
     onEnded: () => events.push("ended"),
   });
@@ -47,6 +48,7 @@ beforeEach(() => {
   vi.mocked(api.startVoiceSession).mockResolvedValue("wss://signed");
   vi.mocked(Conversation.startSession).mockResolvedValue({
     endSession,
+    sendContextualUpdate,
   } as unknown as Conversation);
 });
 
@@ -96,11 +98,11 @@ describe("connecting", () => {
 });
 
 describe("talking", () => {
-  it("separates what the user and the agent said", async () => {
+  it("reports what the user said, not what the agent says", async () => {
     const { options } = await connect();
     options.onMessage!({ source: "user", role: "user", message: "Hi" });
     options.onMessage!({ source: "ai", role: "agent", message: "Hello" });
-    expect(events).toEqual(["user:Hi", "assistant:Hello"]);
+    expect(events).toEqual(["user:Hi"]);
   });
 
   it("ignores the dots ElevenLabs sends when the user stays silent", async () => {
@@ -160,6 +162,80 @@ describe("looking up policies", () => {
     const answer = await lookUp(options, "Retention?");
     expect(answer).toMatch(/lookup failed/i);
     expect(answer).not.toContain("503");
+  });
+});
+
+describe("the written answer next to the spoken one", () => {
+  const QUESTION = "Does ChatGPT train on my conversations?";
+
+  it("is requested for lookups only, not for everything the user says", async () => {
+    vi.mocked(api.lookUpPolicy).mockResolvedValue("Yes.");
+    const { options } = await connect();
+    options.onMessage!({ source: "user", role: "user", message: "Mm-hmm." });
+    options.onMessage!({ source: "user", role: "user", message: "ChatGPT." });
+    await lookUp(options, QUESTION);
+    expect(events.filter(event => event.startsWith("lookup:"))).toEqual([
+      `lookup:${QUESTION}`,
+    ]);
+  });
+
+  it("isn't repeated when the agent looks up the same question again", async () => {
+    vi.mocked(api.lookUpPolicy).mockResolvedValue("Yes.");
+    const { options } = await connect();
+    const [first, second] = await Promise.all([
+      lookUp(options, QUESTION),
+      lookUp(options, ` ${QUESTION.toLowerCase()} `),
+    ]);
+    expect([first, second]).toEqual(["Yes.", "Yes."]);
+    expect(api.lookUpPolicy).toHaveBeenCalledOnce();
+    expect(events.filter(event => event.startsWith("lookup:"))).toHaveLength(1);
+  });
+
+  it("isn't repeated when a failed lookup is tried again", async () => {
+    vi.mocked(api.lookUpPolicy)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce("Yes.");
+    const { options } = await connect();
+    await lookUp(options, QUESTION);
+    expect(await lookUp(options, QUESTION)).toBe("Yes.");
+    expect(events.filter(event => event.startsWith("lookup:"))).toHaveLength(1);
+  });
+});
+
+describe("telling the agent what is on screen", () => {
+  const screen = {
+    question: "Can I opt out?",
+    answer: "## Summary\n**Yes** [Source 1], in settings [Source 2, Source 3].",
+  };
+
+  it("passes on the question and the answer without source labels", async () => {
+    const { session } = await connect();
+    session.describeScreen(screen);
+    const [note] = sendContextualUpdate.mock.calls[0];
+    expect(note).toContain("Can I opt out?");
+    expect(note).toContain("**Yes**, in settings.");
+    expect(note).not.toContain("[Source");
+  });
+
+  it("says it once per answer", async () => {
+    const { session } = await connect();
+    session.describeScreen(screen);
+    session.describeScreen({ ...screen });
+    session.describeScreen({ ...screen, answer: "No." });
+    expect(sendContextualUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("shortens very long answers", async () => {
+    const { session } = await connect();
+    session.describeScreen({ ...screen, answer: "word ".repeat(5000) });
+    expect(sendContextualUpdate.mock.calls[0][0].length).toBeLessThan(6500);
+  });
+
+  it("does nothing once the user has hung up", async () => {
+    const { session } = await connect();
+    session.stop();
+    session.describeScreen(screen);
+    expect(sendContextualUpdate).not.toHaveBeenCalled();
   });
 });
 
