@@ -19,7 +19,7 @@ import contextlib
 import logging
 import re
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -46,6 +46,7 @@ from plaindr.pipelines.feature.refiner import (
     is_duplicate,
 )
 from plaindr.pipelines.feature.scraper import (
+    ScrapeErrorType,
     ScrapeResult,
     scrape_batch,
     scrape_task,
@@ -98,6 +99,7 @@ class PipelineResult:
     diffs_computed: int = 0
     analyses_failed: int = 0
     cosmetic_changes: int = 0
+    out_of_credits: bool = False
     errors: list[str] = field(default_factory=list)
     completeness_entries: list[CompletenessEntry] = field(default_factory=list)
 
@@ -107,8 +109,17 @@ class PipelineResult:
         A few failed pages or analyses are normal; all of them failing means
         something is broken (scraper, storage, AI key or model).
         """
+        if self.out_of_credits:
+            return (
+                "no credits left at the scraping service, only "
+                f"{self.scrape_success} of {self.tasks_total} pages were checked"
+            )
         if self.tasks_total and not self.scrape_success:
             return f"none of the {self.tasks_total} pages could be read"
+        if self.scrape_failed > self.tasks_total / 2:
+            return (
+                f"{self.scrape_failed} of {self.tasks_total} pages could not be read"
+            )
         if self.wrong_page > self.tasks_total / 2:
             return (
                 f"{self.wrong_page} of {self.tasks_total} pages showed something "
@@ -118,6 +129,15 @@ class PipelineResult:
         if analyzed and self.analyses_failed >= analyzed:
             return f"the AI analysis failed for all {self.diffs_computed} changes"
         return None
+
+    def summary(self) -> str:
+        """The counts that are not zero. Each problem was logged when it happened."""
+        counts = (
+            f"{f.name}={getattr(self, f.name)}"
+            for f in fields(self)
+            if isinstance(getattr(self, f.name), int) and getattr(self, f.name)
+        )
+        return ", ".join(counts) or "nothing to do"
 
 
 # ── Helpers: slugs and frontmatter ──────────────────────
@@ -290,7 +310,7 @@ def run_full_pipeline(
 
     # Reload the store so downstream consumers see updated data
     store.reload()
-    logger.info("Pipeline complete: %s", result)
+    logger.info("Pipeline complete: %s", result.summary())
     _write_completeness_report(result, "ingest")
     return result
 
@@ -327,23 +347,27 @@ def run_rescrape(settings: Settings) -> PipelineResult:
                 policy, scraper, agent, settings,
                 storage, store, result,
             )
+            if result.out_of_credits:
+                break
 
         # User-submitted URLs — joined after the canonical loop so any
         # regression in this newer code path can only degrade the new
         # feature, never crash the Sunday canonical cron we've relied on
         # for months. Try/except wraps the whole block for the same
-        # reason.
-        try:
-            _rescrape_user_policies(
-                settings, scraper, agent, storage, store, result,
-            )
-        except Exception:
-            logger.exception(
-                "user-policies rescrape block failed; canonical rescrape "
-                "already completed, continuing",
-            )
+        # reason. Without credits every one of them would be marked as
+        # failed, although nothing is wrong with the page.
+        if not result.out_of_credits:
+            try:
+                _rescrape_user_policies(
+                    settings, scraper, agent, storage, store, result,
+                )
+            except Exception:
+                logger.exception(
+                    "user-policies rescrape block failed; canonical rescrape "
+                    "already completed, continuing",
+                )
 
-    logger.info("Rescrape complete: %s", result)
+    logger.info("Rescrape complete: %s", result.summary())
     _write_completeness_report(result, "rescrape")
     return result
 
@@ -390,6 +414,9 @@ def _rescrape_user_policies(
                 policy_type="user_submitted",
             )
             sr = scrape_task(scraper, task, agent=agent)
+            if sr.error_type is ScrapeErrorType.OUT_OF_CREDITS:
+                result.out_of_credits = True
+                break
             if sr.error or not sr.raw_markdown:
                 table.mark_user_policy_status(row_id, "failed", error=sr.error or "no markdown")
                 failed += 1
@@ -637,6 +664,7 @@ def _rescrape_policy(
     if not sr.success:
         result.scrape_failed += 1
         result.errors.append(f"Scrape failed {policy.source_url}: {sr.error}")
+        result.out_of_credits = sr.error_type is ScrapeErrorType.OUT_OF_CREDITS
         return
     result.scrape_success += 1
 

@@ -7,13 +7,17 @@ model, rejected key). Nobody could see it from Railway's green ticks.
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
+from firecrawl.v2.utils.error_handler import PaymentRequiredError
 from storage3.exceptions import StorageApiError
 
 import plaindr.cli as cli
 import plaindr.pipelines.feature.orchestrator as orch
+from plaindr.clients.firecrawl import FirecrawlClient
 from plaindr.clients.policy_store import PolicyStore
+from plaindr.clients.protocol import HybridScraper
 from plaindr.pipelines.feature.orchestrator import PipelineResult, run_rescrape
 
 SETTINGS = SimpleNamespace(
@@ -111,3 +115,87 @@ class TestExitCode:
 
     def test_good_run_exits_normally(self) -> None:
         self._run(PipelineResult(tasks_total=10, scrape_success=10))
+
+
+NO_CREDITS = PaymentRequiredError("Payment Required: Insufficient credits", 402)
+
+
+def _firecrawl(error: Exception) -> FirecrawlClient:
+    with patch("plaindr.clients.firecrawl.FirecrawlApp"):
+        client = FirecrawlClient(MagicMock())
+    client._app.scrape.side_effect = error
+    client._app.agent.side_effect = error
+    return client
+
+
+def _policy(number: int) -> MagicMock:
+    return MagicMock(
+        author_id=uuid4(), title="Acme", policy_type="privacy_policy",
+        source_url=f"https://acme.test/{number}/privacy", content="Saved text",
+    )
+
+
+class TestOutOfCredits:
+    """On 2026-12-20 the job sent 460 more requests after the credits ran out."""
+
+    def _run(self, scraper: object, pages: int = 5) -> PipelineResult:
+        store = MagicMock()
+        store.list_policies.return_value = [_policy(n) for n in range(pages)]
+        with (
+            patch.object(orch, "SupabaseStorageClient", MagicMock()),
+            patch.object(orch, "PolicyStore", lambda *_: store),
+            patch.object(orch, "_create_clients", lambda *_: (scraper,) * 3),
+            patch.object(orch, "_write_completeness_report", MagicMock()),
+            patch.object(orch, "_rescrape_user_policies") as self.user_policies,
+        ):
+            return run_rescrape(SETTINGS)
+
+    def test_the_run_stops_at_the_first_refusal(self) -> None:
+        client = _firecrawl(NO_CREDITS)
+        result = self._run(client)
+        assert client._app.scrape.call_count == 1
+        assert result.out_of_credits
+        assert result.scrape_failed == 1
+        reason = result.failure_reason() or ""
+        assert "no credits left" in reason
+        assert "only 0 of 5 pages were checked" in reason
+
+    def test_policies_of_users_are_not_marked_as_failed(self) -> None:
+        self._run(_firecrawl(NO_CREDITS))
+        self.user_policies.assert_not_called()
+
+    def test_other_errors_do_not_stop_the_run(self) -> None:
+        client = _firecrawl(RuntimeError("Request timed out"))
+        result = self._run(client)
+        assert result.scrape_failed == 5
+        assert not result.out_of_credits
+        self.user_policies.assert_called_once()
+
+    def test_the_free_browser_carries_on_without_credits(self) -> None:
+        """In hybrid mode Firecrawl only helps with pages the browser can't read."""
+        browser = MagicMock()
+        browser.scrape_with_pagination.return_value = ""
+        browser.scrape.return_value = ""
+        result = self._run(
+            HybridScraper(primary=browser, fallback=_firecrawl(NO_CREDITS))
+        )
+        assert browser.scrape_with_pagination.call_count == 5
+        assert not result.out_of_credits
+
+
+class TestMostPagesUnread:
+    def test_more_than_half_failing_is_a_failed_run(self) -> None:
+        result = PipelineResult(tasks_total=463, scrape_success=3, scrape_failed=460)
+        assert "460 of 463 pages could not be read" in (result.failure_reason() or "")
+
+
+class TestSummary:
+    def test_it_counts_problems_instead_of_listing_them(self) -> None:
+        result = PipelineResult(
+            tasks_total=463, scrape_success=3, scrape_failed=460, policies_unchanged=3,
+            errors=[f"Scrape failed https://acme.test/{n}" for n in range(460)],
+        )
+        summary = result.summary()
+        assert "scrape_failed=460" in summary
+        assert "https://" not in summary
+        assert len(summary) < 500

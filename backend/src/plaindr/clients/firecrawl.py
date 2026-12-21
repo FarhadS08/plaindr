@@ -9,10 +9,13 @@ Satisfies all three protocols:
 
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from urllib.parse import urlparse
 
 import httpx
 from firecrawl import FirecrawlApp
+from firecrawl.v2.utils.error_handler import PaymentRequiredError
 from pydantic import BaseModel
 
 from plaindr.clients._shared import (
@@ -25,6 +28,7 @@ from plaindr.clients._shared import (
     is_policy_iframe,
     left_the_page,
 )
+from plaindr.clients.protocol import OutOfCreditsError
 from plaindr.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -32,6 +36,15 @@ logger = logging.getLogger(__name__)
 # Re-export shared utilities for backward compatibility with existing tests
 _is_policy_iframe = is_policy_iframe
 _find_next_page_url = find_next_page_url
+
+
+@contextmanager
+def _credits_checked() -> Iterator[None]:
+    """Turn Firecrawl's "payment required" into the error the pipeline knows."""
+    try:
+        yield
+    except PaymentRequiredError as e:
+        raise OutOfCreditsError("Firecrawl has no credits left") from e
 
 
 class PolicyExtraction(BaseModel):
@@ -62,12 +75,13 @@ class FirecrawlClient:
         Requests Markdown format to preserve heading hierarchy
         of legal clauses. Strips non-main content by default.
         """
-        result = self._app.scrape(
-            url,
-            formats=["markdown"],
-            only_main_content=True,
-            max_age=0,  # read live, never a stored copy
-        )
+        with _credits_checked():
+            result = self._app.scrape(
+                url,
+                formats=["markdown"],
+                only_main_content=True,
+                max_age=0,  # read live, never a stored copy
+            )
         markdown = result.markdown or ""
         if not markdown:
             logger.warning("No markdown returned for %s", url)
@@ -118,13 +132,14 @@ class FirecrawlClient:
             # 6. Final scrape to capture fully-rendered content
             {"type": "scrape"},
         ]
-        result = self._app.scrape(
-            url,
-            formats=["markdown"],
-            actions=actions,
-            wait_for=3000,
-            max_age=0,
-        )
+        with _credits_checked():
+            result = self._app.scrape(
+                url,
+                formats=["markdown"],
+                actions=actions,
+                wait_for=3000,
+                max_age=0,
+            )
         returns = (result.actions or {}).get("javascriptReturns") or []
         landed = returns[0].get("value") if returns else None
         ended = result.metadata.url if result.metadata else None
@@ -246,7 +261,8 @@ class FirecrawlClient:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(_run_agent)
             try:
-                text = future.result(timeout=120)
+                with _credits_checked():
+                    text = future.result(timeout=120)
             except concurrent.futures.TimeoutError:
                 logger.warning(
                     "Spark agent timed out after 120s for %s", url
