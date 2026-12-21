@@ -9,6 +9,15 @@ import anthropic
 from plaindr.config import Settings
 
 ANSWER_MODEL = "claude-sonnet-5-5"
+VOICE_MODEL = "claude-haiku-5-5"
+
+# Both models think first unless told otherwise, which would delay the answer
+# and use up its token limit. Each has its own way to turn that off.
+_NO_THINKING = {
+    ANSWER_MODEL: {"type": "between_tools"},
+    VOICE_MODEL: {"type": "disabled"},
+}
+
 DECLINED = "I can't answer that question."
 
 
@@ -30,24 +39,13 @@ def cached_text(text: str) -> dict[str, Any]:
     return {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}
 
 
-def _thinking_off(model: str) -> dict[str, Any]:
-    """Keep the answer model from thinking first.
-
-    Thinking would delay the answer and use up its token limit. The voice
-    model doesn't think by default and rejects this setting.
-    """
-    if model == ANSWER_MODEL:
-        return {"thinking": {"type": "between_tools"}}
-    return {}
-
-
 def _request(prompt: str, system: str, model: str, max_tokens: int) -> dict[str, Any]:
     return {
         "model": model,
         "max_tokens": max_tokens,
         "system": [cached_text(system)],
         "messages": [{"role": "user", "content": prompt}],
-        **_thinking_off(model),
+        "thinking": _NO_THINKING[model],
     }
 
 

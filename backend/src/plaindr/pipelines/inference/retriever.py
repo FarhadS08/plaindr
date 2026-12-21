@@ -23,7 +23,7 @@ from plaindr.pipelines.inference.user_documents import fetch_user_documents
 logger = logging.getLogger(__name__)
 
 # Keeps a question under Anthropic's input tokens per minute.
-_MAX_SOURCES = 8
+MAX_SOURCES = 8
 
 _SUBJECTIVE_RE = re.compile(
     r"\b(best|worst|safest|most ethical|most secure|better|worse"
@@ -114,7 +114,7 @@ def query(
 
     policies = select_sources(
         question, settings, store, company_filter, policy_type_filter,
-        max_sources=_MAX_SOURCES,
+        max_sources=MAX_SOURCES,
         user_id=user_id,
         organization_id=organization_id,
     )
@@ -224,7 +224,7 @@ def _query_stream_events(
     """Body of :func:`query_stream`; may raise — the wrapper handles it."""
     policies = select_sources(
         question, settings, store, company_filter, policy_type_filter,
-        max_sources=_MAX_SOURCES,
+        max_sources=MAX_SOURCES,
         user_id=user_id,
         organization_id=organization_id,
     )
