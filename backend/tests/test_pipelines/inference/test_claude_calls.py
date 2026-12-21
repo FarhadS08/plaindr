@@ -9,7 +9,9 @@ import pytest
 from pydantic import SecretStr
 
 from plaindr.models.diff import PolicyChangeAnalysis
-from plaindr.pipelines.inference import analyzer, retriever
+from plaindr.pipelines.inference import analyzer, voice
+from plaindr.pipelines.inference import claude as claude_calls
+from plaindr.pipelines.inference.claude import DECLINED, generate_answer, stream_answer
 
 SETTINGS = SimpleNamespace(anthropic_api_key=SecretStr("test-key"))
 
@@ -86,33 +88,33 @@ class FakeClaude:
 @pytest.fixture
 def claude(monkeypatch: pytest.MonkeyPatch) -> FakeClaude:
     fake = FakeClaude()
-    monkeypatch.setattr(retriever, "_anthropic_client", fake.client)
+    monkeypatch.setattr(claude_calls, "_client", fake.client)
     monkeypatch.setattr(analyzer.anthropic, "Anthropic", fake.client)
     return fake
 
 
 def test_written_answers_use_a_model_that_still_exists(claude: FakeClaude) -> None:
-    assert retriever._generate_answer("q", SETTINGS) == "hello"
+    assert generate_answer("q", SETTINGS, system="s") == "hello"
     assert claude.sent["model"] == "claude-sonnet-5-5"
     # Thinking would delay the answer and use up its token limit.
     assert claude.sent["thinking"] == {"type": "between_tools"}
 
 
 def test_streamed_answers_use_a_model_that_still_exists(claude: FakeClaude) -> None:
-    assert "".join(retriever._stream_answer("q", SETTINGS)) == "hello"
+    assert "".join(stream_answer("q", SETTINGS, system="s")) == "hello"
     assert claude.sent["model"] == "claude-sonnet-5-5"
     assert claude.sent["thinking"] == {"type": "between_tools"}
 
 
 def test_voice_model_gets_no_setting_it_rejects(claude: FakeClaude) -> None:
-    retriever._generate_answer("q", SETTINGS, model=retriever._VOICE_MODEL)
+    generate_answer("q", SETTINGS, system="s", model=voice._VOICE_MODEL)
     assert "thinking" not in claude.sent
 
 
 def test_declined_question_is_not_a_blank_answer(claude: FakeClaude) -> None:
     claude.content, claude.stop_reason = [], "refusal"
-    assert retriever._generate_answer("q", SETTINGS) == retriever._DECLINED
-    assert list(retriever._stream_answer("q", SETTINGS)) == [retriever._DECLINED]
+    assert generate_answer("q", SETTINGS, system="s") == DECLINED
+    assert list(stream_answer("q", SETTINGS, system="s")) == [DECLINED]
 
 
 def test_change_summaries_skip_thinking_blocks(claude: FakeClaude) -> None:

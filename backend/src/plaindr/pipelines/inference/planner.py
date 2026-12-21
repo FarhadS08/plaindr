@@ -18,13 +18,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-from functools import lru_cache
 
 import anthropic
 
 from plaindr.clients.policy_store import PolicyStore
 from plaindr.config import Settings
 from plaindr.models.policy import PolicyDocument
+from plaindr.pipelines.inference.claude import cached_text, claude_client
 
 logger = logging.getLogger(__name__)
 
@@ -101,11 +101,6 @@ def _format_index(policies: list[PolicyDocument]) -> str:
     return "\n".join(lines)
 
 
-@lru_cache(maxsize=4)
-def _anthropic_client(api_key: str) -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=api_key)
-
-
 _PLANNER_SYSTEM = """\
 You triage policy-document retrieval for Plaindr. The user asks a
 question about AI-company policies; you see an index of every policy
@@ -143,11 +138,7 @@ def _planner_system(index_block: str, max_sources: int) -> list[dict]:
     """System prompt with the corpus index marked for prompt caching."""
     return [
         {"type": "text", "text": _PLANNER_SYSTEM},
-        {
-            "type": "text",
-            "text": f"# Corpus index ({max_sources} max picks)\n\n{index_block}",
-            "cache_control": {"type": "ephemeral"},
-        },
+        cached_text(f"# Corpus index ({max_sources} max picks)\n\n{index_block}"),
     ]
 
 
@@ -158,8 +149,7 @@ def _ask_planner(
     max_sources: int,
 ) -> list[str]:
     """Send the planner prompt and parse source_urls out of the response."""
-    client = _anthropic_client(settings.anthropic_api_key.get_secret_value())
-    response = client.messages.create(
+    response = claude_client(settings).messages.create(
         model=_PLANNER_MODEL,
         max_tokens=_PLANNER_MAX_TOKENS,
         system=_planner_system(index_block, max_sources),

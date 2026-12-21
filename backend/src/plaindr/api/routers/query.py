@@ -11,12 +11,8 @@ from plaindr.api.rate_limit import SlidingWindowLimiter, client_key
 from plaindr.clients.policy_store import PolicyStore
 from plaindr.clients.supabase_table import SupabaseTableClient
 from plaindr.config import Settings
-from plaindr.pipelines.inference.retriever import (
-    query as rag_query,
-)
-from plaindr.pipelines.inference.retriever import (
-    query_stream as rag_query_stream,
-)
+from plaindr.pipelines.inference.retriever import query as rag_query
+from plaindr.pipelines.inference.retriever import query_stream as rag_query_stream
 
 logger = logging.getLogger(__name__)
 
