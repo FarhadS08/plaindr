@@ -3,6 +3,7 @@ import cookieParser from "cookie-parser";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
+import { handleRequestError, logTrpcError } from "./errors";
 
 /**
  * Build the Express app (tRPC at /api/trpc) without listening.
@@ -29,8 +30,11 @@ export function createApp(): Express {
     createExpressMiddleware({
       router: appRouter,
       createContext,
+      onError: logTrpcError,
     })
   );
+
+  app.use(handleRequestError);
 
   return app;
 }

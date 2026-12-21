@@ -2,6 +2,7 @@ import "dotenv/config";
 import { createServer } from "http";
 import net from "net";
 import { createApp } from "./app";
+import { missingSettings } from "./env";
 import { serveStatic } from "./static";
 
 // The Express app is the default export so the Vercel function
@@ -29,6 +30,13 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 }
 
 async function startServer() {
+  const missing = missingSettings();
+  if (missing.length > 0) {
+    console.error(
+      `Missing settings: ${missing.join(", ")}. Parts of the website won't work.`,
+    );
+  }
+
   const server = createServer(app);
 
   // development mode uses Vite, production mode uses static files
