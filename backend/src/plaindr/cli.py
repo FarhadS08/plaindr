@@ -12,14 +12,15 @@ import logging
 import sys
 from pathlib import Path
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(name)s %(levelname)s %(message)s",
-)
+from plaindr.utils.logs import configure_logging
+
 logger = logging.getLogger(__name__)
 
 
 def main() -> None:
+    # Before anything else, so that errors in the settings are logged too.
+    configure_logging()
+
     parser = argparse.ArgumentParser(
         prog="plaindr",
         description="Plaindr AI Policy Manager CLI",
@@ -76,17 +77,14 @@ def _cmd_ingest(csv_path: Path) -> None:
         sys.exit(1)
 
     settings = Settings()
-    result = run_full_pipeline(csv_path, settings)
-    logger.info("Ingest result: %s", result)
+    run_full_pipeline(csv_path, settings)
 
 
 def _cmd_rescrape() -> None:
     from plaindr.config import Settings
     from plaindr.pipelines.feature.orchestrator import run_rescrape
 
-    settings = Settings()
-    result = run_rescrape(settings)
-    logger.info("Rescrape result: %s", result)
+    result = run_rescrape(Settings())
 
     # A non-zero exit is what turns the run red in Railway.
     if reason := result.failure_reason():
@@ -95,18 +93,7 @@ def _cmd_rescrape() -> None:
 
 
 def _cmd_serve(host: str | None, port: int | None) -> None:
-    import logging as stdlog
     import os
-
-    # Force INFO-level logging to stdout before anything else so that
-    # config errors below are visible in Railway's deploy log. Without
-    # this, pydantic validation failures in Settings() exit with a
-    # traceback that can get lost in the default logging config.
-    stdlog.basicConfig(
-        level=stdlog.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-        force=True,
-    )
 
     # Presence-only env snapshot — never log values. If the deploy
     # fails, this is the first place to look.
@@ -148,7 +135,8 @@ def _cmd_serve(host: str | None, port: int | None) -> None:
         bind_port,
         settings.debug,
     )
-    uvicorn.run(app, host=bind_host, port=bind_port)
+    # log_config=None: uvicorn uses our logging instead of its own on stderr.
+    uvicorn.run(app, host=bind_host, port=bind_port, log_config=None)
 
 
 def _cmd_setup_storage() -> None:
