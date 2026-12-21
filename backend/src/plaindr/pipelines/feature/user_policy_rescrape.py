@@ -15,6 +15,7 @@ from plaindr.pipelines.feature.scraper import ScrapeErrorType, scrape_task
 from plaindr.pipelines.feature.second_reading import confirm_same_policy
 from plaindr.pipelines.inference.differ import compute_diff
 from plaindr.utils.hashing import md5_hash
+from plaindr.utils.url_guard import SsrfError, resolve_and_assert_public
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,11 @@ def _check(
 def _read(
     scraper: ScraperProtocol, task: ScrapingTask, agent: AgentProtocol | None
 ) -> str:
+    # Checked every time: where a name points to can change after it was added.
+    try:
+        resolve_and_assert_public(task.policy_url)
+    except SsrfError as e:
+        raise _PageError(str(e)) from e
     page = scrape_task(scraper, task, agent=agent)
     if page.error_type is ScrapeErrorType.OUT_OF_CREDITS:
         raise OutOfCreditsError(page.error)

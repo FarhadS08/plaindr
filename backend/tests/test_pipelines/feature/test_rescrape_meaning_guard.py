@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import plaindr.pipelines.feature.second_reading as second_reading
 import plaindr.pipelines.feature.user_policy_rescrape as user_rescrape
+import plaindr.utils.url_guard as url_guard
 from plaindr.pipelines.feature.run_result import PipelineResult
 from plaindr.pipelines.feature.scraper import ScrapeErrorType, ScrapeResult
 from plaindr.utils.hashing import md5_hash
@@ -46,9 +47,15 @@ class _FakeStorage:
         self.files[f"{owner}/{filename}"] = content
 
 
-def _check_all(table: _FakeTable, storage: _FakeStorage, scrape_task) -> PipelineResult:
+def _check_all(
+    table: _FakeTable,
+    storage: _FakeStorage,
+    scrape_task,
+    address: str = "93.184.216.34",
+) -> PipelineResult:
     result = PipelineResult()
     with (
+        patch.object(url_guard, "_default_resolver", lambda host: [address]),
         patch.object(user_rescrape, "SupabaseTableClient", lambda settings: table),
         patch.object(user_rescrape, "scrape_task", scrape_task),
         patch.object(user_rescrape, "clean_markdown", lambda md: md),
@@ -188,3 +195,17 @@ def test_without_credits_no_page_is_marked_as_failed():
     result = _check_all(table, _FakeStorage({}), scrape)
     assert result.out_of_credits
     assert table.status == {}
+
+
+def test_an_address_that_has_become_internal_is_not_read():
+    """It was public when the user added it, but its owner can change that."""
+    table = _FakeTable([_row("a", "https://a.com/privacy.pdf", "x", "o/a.md")])
+    read = []
+
+    def scrape(scraper, task, agent=None):
+        read.append(task.policy_url)
+        return ScrapeResult(task=task, raw_markdown="secret", success=True)
+
+    _check_all(table, _FakeStorage({}), scrape, address="169.254.169.254")
+    assert read == []
+    assert table.status == {"a": "failed"}
