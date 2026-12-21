@@ -17,7 +17,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-import httpx
 from markdownify import MarkdownConverter
 from playwright.sync_api import Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
@@ -32,6 +31,11 @@ from plaindr.clients._shared import (
     left_the_page,
 )
 from plaindr.config import Settings
+from plaindr.utils.url_guard import (
+    SsrfError,
+    public_http_client,
+    resolve_and_assert_public,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +198,14 @@ class PlaywrightClient:
         """Extract the main body HTML and convert to Markdown.
 
         Tries to find the <main> element first, falls back to <body>.
+        Returns "" if a redirect or script led to an internal address.
         """
+        try:
+            resolve_and_assert_public(page.url)
+        except SsrfError as e:
+            logger.warning("Not reading %s: %s", page.url, e)
+            return ""
+
         # Prefer <main> or [role="main"] for better signal
         for selector in ["main", "[role='main']", "article", "body"]:
             try:
@@ -368,7 +379,7 @@ class PlaywrightClient:
     def _find_next_page_html(self, url: str) -> str | None:
         """HTML-level pagination fallback using httpx."""
         try:
-            with httpx.Client(follow_redirects=True, timeout=15) as client:
+            with public_http_client(timeout=15) as client:
                 response = client.get(url)
                 response.raise_for_status()
                 return find_next_page_url_html(response.text, url)

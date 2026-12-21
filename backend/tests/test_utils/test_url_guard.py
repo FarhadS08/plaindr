@@ -37,6 +37,8 @@ def test_assert_url_allowed_accepts_public(url: str) -> None:
         "http://[::1]/",  # IPv6 loopback
         "http://[fd00::1]/",  # IPv6 unique-local
         "http://[::ffff:169.254.169.254]/",  # IPv4-mapped metadata
+        "http://127.0.0.1\\.example.com/",  # a browser opens 127.0.0.1
+        "http://user@example.com/",  # hides the real host from people
     ],
 )
 def test_assert_url_allowed_rejects_internal(url: str) -> None:

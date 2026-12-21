@@ -13,7 +13,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
-import httpx
 from firecrawl import FirecrawlApp
 from firecrawl.v2.utils.error_handler import PaymentRequiredError
 from pydantic import BaseModel
@@ -30,6 +29,7 @@ from plaindr.clients._shared import (
 )
 from plaindr.clients.protocol import OutOfCreditsError
 from plaindr.config import Settings
+from plaindr.utils.url_guard import public_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -293,7 +293,7 @@ class FirecrawlClient:
         Returns list of absolute iframe URLs (may be empty).
         """
         try:
-            with httpx.Client(follow_redirects=True, timeout=20) as client:
+            with public_http_client(timeout=20) as client:
                 response = client.get(url)
                 response.raise_for_status()
                 html = response.text
@@ -369,7 +369,7 @@ class FirecrawlClient:
     def _find_next_page_url_html(self, url: str) -> str | None:
         """Fallback pagination detection via raw HTML."""
         try:
-            with httpx.Client(follow_redirects=True, timeout=15) as client:
+            with public_http_client(timeout=15) as client:
                 response = client.get(url)
                 response.raise_for_status()
                 html = response.text

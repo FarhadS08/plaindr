@@ -6,8 +6,7 @@ so an attacker who can make us scrape ``http://169.254.169.254/...`` or
 internal-only services, and the fetched body is returned to the caller.
 These helpers reject such destinations.
 
-Two layers, deliberately separated so request handlers and unit tests can
-stay network-free:
+Three layers, so that request handlers and unit tests can stay network-free:
 
 * :func:`assert_url_allowed` — cheap, deterministic, **no DNS**. Enforces
   the http/https scheme and rejects hosts that are *literally* private IPs
@@ -17,11 +16,13 @@ stay network-free:
   public-looking hostname whose A/AAAA record points at an internal IP.
   Call it at the actual fetch boundary. The resolver is injectable so tests
   never touch the network.
+* :func:`public_http_client` — an httpx client that runs that check before
+  every request, redirects included. Use it for every page we download.
 
-Note: this resolves once and checks; the subsequent fetch re-resolves, so a
-determined DNS-rebinding attacker retains a narrow window. It fully blocks
-the practical cases (literal internal IPs and hostnames with static private
-A records), which are the concrete exploits.
+Note: a check resolves the name, and the fetch resolves it again, so an
+attacker who changes their DNS record in between keeps a narrow window.
+Literal internal IPs, names with internal records and redirects to either
+are blocked.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ import logging
 import socket
 from collections.abc import Callable
 from urllib.parse import urlparse
+
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +93,10 @@ def assert_url_allowed(url: str) -> str:
     """
     trimmed = url.strip()
     parsed = urlparse(trimmed)
+    # Browsers read a backslash as "/", so they would open another host than the one
+    # checked here. A name before "@" makes an address look like another one.
+    if "\\" in trimmed or "@" in parsed.netloc:
+        raise SsrfError("URL must not contain a backslash or a user name")
     if parsed.scheme not in _ALLOWED_SCHEMES:
         raise SsrfError("URL must use http or https")
     host = parsed.hostname
@@ -132,3 +139,16 @@ def resolve_and_assert_public(
                 f"Host {host} resolves to internal address {raw}"
             )
     return trimmed
+
+
+def _assert_request_public(request: httpx.Request) -> None:
+    resolve_and_assert_public(str(request.url))
+
+
+def public_http_client(timeout: float) -> httpx.Client:
+    """Follows redirects, but raises SsrfError before any internal address."""
+    return httpx.Client(
+        follow_redirects=True,
+        timeout=timeout,
+        event_hooks={"request": [_assert_request_public]},  # runs per redirect
+    )
