@@ -1,8 +1,8 @@
 """Content quality gate — validates that scraped content is actually
-a policy document before it reaches MongoDB.
+a policy document before it is saved.
 
 This module sits between cleaning (refiner.py) and storage
-(orchestrator.py → MongoDB). It catches garbage that passes the
+(policy_writer.py). It catches garbage that passes the
 empty-string check: error pages, login forms, navigation fragments,
 marketing copy, and other non-policy content.
 
