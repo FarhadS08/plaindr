@@ -32,7 +32,7 @@ def _fake_task_result(markdown: str, success: bool = True) -> ScrapeResult:
 
 
 @_NO_SSRF
-@patch("plaindr.pipelines.feature.single_scrape._create_clients")
+@patch("plaindr.pipelines.feature.single_scrape.create_clients")
 @patch("plaindr.pipelines.feature.single_scrape.scrape_task")
 def test_scrape_single_url_success(
     mock_scrape: MagicMock,
@@ -57,7 +57,7 @@ def test_scrape_single_url_success(
 
 
 @_NO_SSRF
-@patch("plaindr.pipelines.feature.single_scrape._create_clients")
+@patch("plaindr.pipelines.feature.single_scrape.create_clients")
 @patch("plaindr.pipelines.feature.single_scrape.scrape_task")
 def test_scrape_single_url_failure_captured(
     mock_scrape: MagicMock,
@@ -74,7 +74,7 @@ def test_scrape_single_url_failure_captured(
 
 
 @_NO_SSRF
-@patch("plaindr.pipelines.feature.single_scrape._create_clients")
+@patch("plaindr.pipelines.feature.single_scrape.create_clients")
 @patch("plaindr.pipelines.feature.single_scrape.scrape_task")
 def test_scrape_single_url_exception_captured(
     mock_scrape: MagicMock,

@@ -131,7 +131,7 @@ export default function DashboardPage() {
             Ask Plaindr
           </span>
           <span className="text-[11px] text-muted-foreground truncate">
-            Cited answers across 465 policies
+            Cited answers from real policy documents
           </span>
           <ArrowUpRight className="h-3.5 w-3.5 text-primary group-hover:translate-x-0.5 transition-transform shrink-0" />
         </Link>

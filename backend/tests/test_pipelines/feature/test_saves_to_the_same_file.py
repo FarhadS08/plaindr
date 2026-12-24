@@ -4,9 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-import plaindr.pipelines.feature.orchestrator as orch
+import plaindr.pipelines.feature.policy_writer as writer
 from plaindr.models.policy import PolicyDocument
-from plaindr.pipelines.feature.orchestrator import PipelineResult
+from plaindr.pipelines.feature.run_result import PipelineResult
 
 
 def _update(storage_path: str | None) -> tuple[MagicMock, MagicMock]:
@@ -23,8 +23,8 @@ def _update(storage_path: str | None) -> tuple[MagicMock, MagicMock]:
         source_url=saved.source_url,
         content="# Terms\n\nYou must be at least 18 years old to use Acme.",
     )
-    with patch.object(orch, "analyze_policy_change", side_effect=RuntimeError):
-        orch._upsert_and_sync(
+    with patch.object(writer, "analyze_policy_change", side_effect=RuntimeError):
+        writer.save_policy(
             changed, SimpleNamespace(policies_bucket="policies"),
             storage, store, PipelineResult(),
         )

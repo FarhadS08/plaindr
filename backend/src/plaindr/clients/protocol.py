@@ -17,6 +17,13 @@ from typing import Protocol, runtime_checkable
 logger = logging.getLogger(__name__)
 
 
+class OutOfCreditsError(Exception):
+    """The scraping service refuses every further request until it is paid.
+
+    A scraper raises this only if it can't read any page at all any more.
+    """
+
+
 @runtime_checkable
 class ScraperProtocol(Protocol):
     """Contract for page-level scraping operations.
@@ -119,7 +126,11 @@ class HybridScraper:
             "Falling back to secondary scraper for %s (%s)",
             url, method_name,
         )
-        return getattr(self._fallback, method_name)(url)
+        try:
+            return getattr(self._fallback, method_name)(url)
+        except OutOfCreditsError as e:
+            # Only this page is lost: the primary still reads the others.
+            raise RuntimeError(f"Secondary scraper unavailable: {e}") from e
 
     def scrape(self, url: str) -> str:
         return self._try_with_fallback("scrape", url)

@@ -7,8 +7,7 @@ import { cn } from '@/lib/utils';
 interface VoiceOrbButtonProps {
   status: VoiceAgentStatus;
   isSessionActive: boolean;
-  onClick?: () => void;
-  disabled?: boolean;
+  onClick: () => void;
   size?: 'sm' | 'md' | 'lg';
 }
 
@@ -27,7 +26,7 @@ const sizeConfig = {
   lg: { container: 'w-40 h-40', icon: 'w-7 h-7' },
 };
 
-export function VoiceOrbButton({ status, isSessionActive, onClick, disabled, size = 'lg' }: VoiceOrbButtonProps) {
+export function VoiceOrbButton({ status, isSessionActive, onClick, size = 'lg' }: VoiceOrbButtonProps) {
   const config = statusConfig[status];
   const sizeClass = sizeConfig[size];
 
@@ -38,11 +37,9 @@ export function VoiceOrbButton({ status, isSessionActive, onClick, disabled, siz
     <div className="flex flex-col items-center gap-4">
       <motion.button
         onClick={onClick}
-        disabled={disabled || status === 'connecting'}
         className={cn(
           'relative rounded-full flex items-center justify-center transition-all duration-300',
           'focus:outline-none focus:ring-4 focus:ring-purple-400/50',
-          'disabled:opacity-50 disabled:cursor-not-allowed',
           sizeClass.container
         )}
         whileHover={{ scale: 1.05 }}
@@ -109,8 +106,13 @@ export function VoiceOrbButton({ status, isSessionActive, onClick, disabled, siz
 
       {/* Session toggle hint */}
       <p className="text-xs text-muted-foreground/60">
-        {isSessionActive ? 'Press to end session' : 'Press to start voice session'}
+        {pressHint(status, isSessionActive)}
       </p>
     </div>
   );
+}
+
+function pressHint(status: VoiceAgentStatus, isSessionActive: boolean): string {
+  if (status === 'connecting') return 'Press to cancel';
+  return isSessionActive ? 'Press to end session' : 'Press to start voice session';
 }

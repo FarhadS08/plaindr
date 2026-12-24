@@ -14,12 +14,22 @@ export interface VoiceSessionOptions {
   organizationId: string | null;
   onStatus: (status: VoiceStatus) => void;
   onUserText: (text: string) => void;
-  onAssistantText: (text: string) => void;
+  /** The agent looks something up: time to write the answer on screen. */
+  onLookup: (question: string) => void;
   /** The session broke; the message is safe to show. */
   onError: (message: string) => void;
   /** The agent ended the conversation normally. */
   onEnded: () => void;
 }
+
+/** The question and answer the user is looking at. */
+export interface ScreenContent {
+  question: string;
+  answer: string;
+}
+
+// Enough for a long answer. The agent rereads it with everything the user says.
+const MAX_SCREEN_CHARS = 6000;
 
 // Goes to the agent, which tells the user in its own words.
 const LOOKUP_FAILED =
@@ -38,6 +48,11 @@ export class VoiceSession {
   private pendingLookups = 0;
   /** A lookup is done, but the agent hasn't started its answer. */
   private awaitingAnswer = false;
+  /** Lookups by question. The agent repeats one if the user cut in. */
+  private readonly lookups = new Map<string, Promise<string>>();
+  /** Questions that already have their written answer. */
+  private readonly written = new Set<string>();
+  private lastScreenNote = "";
 
   constructor(private readonly options: VoiceSessionOptions) {}
 
@@ -53,16 +68,14 @@ export class VoiceSession {
             this.lookUp(question),
         },
         onMessage: ({ source, message }) => {
-          if (this.stopped) return;
-          if (source === "user") {
-            // Silence arrives as "...", which isn't a question.
-            if (/^[.…\s]*$/.test(message)) return;
-            if (this.awaitingAnswer) {
-              this.awaitingAnswer = false;
-              this.publishStatus();
-            }
-            this.options.onUserText(message);
-          } else this.options.onAssistantText(message);
+          if (this.stopped || source !== "user") return;
+          // Silence arrives as "...".
+          if (/^[.…\s]*$/.test(message)) return;
+          if (this.awaitingAnswer) {
+            this.awaitingAnswer = false;
+            this.publishStatus();
+          }
+          this.options.onUserText(message);
         },
         onModeChange: ({ mode }) => {
           this.speaking = mode === "speaking";
@@ -92,6 +105,14 @@ export class VoiceSession {
     }
   }
 
+  /** Tell the agent what the user sees, so "read me that" works. */
+  describeScreen({ question, answer }: ScreenContent): void {
+    const note = screenNote(question, answer);
+    if (!this.conversation || note === this.lastScreenNote) return;
+    this.lastScreenNote = note;
+    this.conversation.sendContextualUpdate(note);
+  }
+
   /** Hang up. No callbacks fire afterwards. */
   stop(): void {
     this.stopped = true;
@@ -103,7 +124,7 @@ export class VoiceSession {
     this.pendingLookups += 1;
     this.publishStatus();
     try {
-      return await api.lookUpPolicy(question, this.options.organizationId);
+      return await this.findAnswer(question);
     } catch (error) {
       console.error("[voice] lookup failed:", error);
       return LOOKUP_FAILED;
@@ -115,6 +136,23 @@ export class VoiceSession {
     }
   }
 
+  /** Look a question up once, however often the agent asks it. */
+  private findAnswer(question: string): Promise<string> {
+    const key = question.trim().toLowerCase();
+    const known = this.lookups.get(key);
+    if (known) return known;
+
+    if (!this.written.has(key)) {
+      this.written.add(key);
+      this.options.onLookup(question);
+    }
+    const lookup = api.lookUpPolicy(question, this.options.organizationId);
+    this.lookups.set(key, lookup);
+    // A failed lookup may be tried again.
+    lookup.catch(() => this.lookups.delete(key));
+    return lookup;
+  }
+
   private publishStatus(): void {
     if (this.stopped) return;
     // The agent may say "let me check" while a lookup runs.
@@ -123,6 +161,12 @@ export class VoiceSession {
       this.options.onStatus("thinking");
     else this.options.onStatus("listening");
   }
+}
+
+function screenNote(question: string, answer: string): string {
+  // The agent would read "[Source 1]" aloud.
+  const text = answer.replace(/\s*\[Source[^\]]*\]/g, "");
+  return `The user's screen now shows this written answer to "${question}":\n\n${text.slice(0, MAX_SCREEN_CHARS)}`;
 }
 
 function startFailureMessage(error: unknown): string {

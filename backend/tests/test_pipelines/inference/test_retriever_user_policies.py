@@ -11,6 +11,8 @@ import pytest
 from pydantic import SecretStr
 
 from plaindr.pipelines.inference import retriever as r
+from plaindr.pipelines.inference import user_documents
+from plaindr.pipelines.inference.documents import RetrievalDoc
 
 # Real columns on user_policies (migration 011).
 _REAL_COLUMNS = {
@@ -45,9 +47,9 @@ def test_fetch_selects_only_real_columns(monkeypatch: pytest.MonkeyPatch) -> Non
 
     client = MagicMock()
     client.table.return_value = _Builder()
-    monkeypatch.setattr(r, "_service_supabase", lambda url, key: client)
+    monkeypatch.setattr(user_documents, "_service_supabase", lambda url, key: client)
 
-    rows = r._fetch_user_policies_for_scope(_settings(), "user-1", "org-1")
+    rows = user_documents._fetch_rows(_settings(), "user-1", "org-1")
 
     assert rows == [{"id": "1"}]
     cols = {c.strip() for c in selected["cols"].split(",")}
@@ -58,11 +60,11 @@ def test_fetch_selects_only_real_columns(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_rows_to_docs_guards_storage_path(monkeypatch: pytest.MonkeyPatch) -> None:
     downloaded: list[str] = []
 
-    def _dl(settings, bucket: str, path: str) -> str:
+    def _dl(settings: Any, path: str) -> str:
         downloaded.append(path)
         return "# Policy\nbody"
 
-    monkeypatch.setattr(r, "_download_user_policy_markdown", _dl)
+    monkeypatch.setattr(user_documents, "_download_markdown", _dl)
     rows = [
         {"id": "ok", "user_id": "user-1", "organization_id": None,
          "url": "https://a.com", "title": "A",
@@ -78,10 +80,25 @@ def test_rows_to_docs_guards_storage_path(monkeypatch: pytest.MonkeyPatch) -> No
          "storage_path": "", "is_canonical_mirror": True},
     ]
 
-    docs = r._user_policy_rows_to_docs(_settings(), rows, "user-1", None)
+    docs = user_documents._rows_to_docs(_settings(), rows, "user-1", None)
 
     assert downloaded == ["user-1/a.md"]
     assert [d.source_url for d in docs] == ["https://a.com"]
+
+
+@pytest.mark.parametrize(
+    ("row_user", "row_org", "active_org", "expected"),
+    [
+        ("me", None, None, "user_submission"),
+        ("me", "org-1", "org-1", "user_submission"),
+        ("teammate", "org-1", "org-1", "org_submission"),
+    ],
+)
+def test_teammates_documents_are_marked_as_such(
+    row_user: str, row_org: str | None, active_org: str | None, expected: str
+) -> None:
+    row = {"user_id": row_user, "organization_id": row_org}
+    assert user_documents._submission_kind(row, "me", active_org) == expected
 
 
 def _frames(chunks: list[str]) -> list[dict]:
@@ -94,7 +111,7 @@ def test_query_stream_emits_error_then_done_on_planning_failure(
     def _boom(*a: Any, **k: Any) -> None:
         raise RuntimeError("planner exploded: secret detail")
 
-    monkeypatch.setattr(r, "_select_sources", _boom)
+    monkeypatch.setattr(r, "select_sources", _boom)
 
     frames = _frames(list(r.query_stream("q?", _settings(), MagicMock())))
 
@@ -107,18 +124,17 @@ def test_query_stream_emits_error_then_done_on_planning_failure(
 def test_query_stream_emits_error_then_done_mid_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    doc = r.RetrievalDoc(
+    doc = RetrievalDoc(
         title="T", content="c", source_url="https://x.com",
         source_kind="canonical",
     )
-    monkeypatch.setattr(r, "_select_sources", lambda *a, **k: [doc])
-    monkeypatch.setattr(r, "_build_prompt", lambda *a, **k: "prompt")
+    monkeypatch.setattr(r, "select_sources", lambda *a, **k: [doc])
 
-    def _stream(prompt: str, settings: Any):
+    def _stream(prompt: str, settings: Any, *, system: str):
         yield "partial "
         raise RuntimeError("anthropic dropped")
 
-    monkeypatch.setattr(r, "_stream_answer", _stream)
+    monkeypatch.setattr(r, "stream_answer", _stream)
 
     frames = _frames(list(r.query_stream("q?", _settings(), MagicMock())))
 

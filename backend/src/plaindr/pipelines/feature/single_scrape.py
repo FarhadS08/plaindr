@@ -16,9 +16,9 @@ from uuid import UUID
 
 from plaindr.config import Settings
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
-from plaindr.pipelines.feature.orchestrator import _create_clients
 from plaindr.pipelines.feature.refiner import clean_markdown
 from plaindr.pipelines.feature.scraper import scrape_task
+from plaindr.pipelines.feature.scraper_clients import create_clients
 from plaindr.utils.hashing import md5_hash
 from plaindr.utils.url_guard import SsrfError, resolve_and_assert_public
 
@@ -78,7 +78,7 @@ def scrape_single_url(url: str, settings: Settings) -> SingleScrapeResult:
 
     try:
         with ExitStack() as stack:
-            scraper, agent, _discovery = _create_clients(settings, stack)
+            scraper, agent, _discovery = create_clients(settings, stack)
             sr = scrape_task(scraper, task, agent=agent)
     except Exception as exc:
         logger.exception("Single-URL scrape crashed for %s", url)

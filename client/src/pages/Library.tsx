@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   BookMarked,
   ExternalLink,
   Loader2,
@@ -88,6 +89,11 @@ export default function Library() {
 
         {list.isLoading ? (
           <SkeletonTable />
+        ) : list.isError && !list.data ? (
+          <LoadError
+            isFeatureOff={list.error.data?.code === "NOT_FOUND"}
+            onRetry={() => list.refetch()}
+          />
         ) : rows.length === 0 ? (
           <EmptyState
             scope={organizationId ? "org" : "personal"}
@@ -262,6 +268,36 @@ function EmptyState({
         <Plus className="h-4 w-4" />
         Add your first policy
       </Button>
+    </div>
+  );
+}
+
+function LoadError({
+  isFeatureOff,
+  onRetry,
+}: {
+  /** The backend hides the library completely while it is switched off. */
+  isFeatureOff: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-card py-16 text-center">
+      <AlertTriangle className="h-5 w-5 text-amber-500 mx-auto mb-3" />
+      <h2 className="text-sm font-semibold">
+        {isFeatureOff
+          ? "The library isn't available yet"
+          : "Your library couldn't be loaded"}
+      </h2>
+      <p className="text-[12.5px] text-muted-foreground mt-1.5 max-w-sm mx-auto">
+        {isFeatureOff
+          ? "Adding your own policies isn't switched on. You can still browse every policy that Plaindr tracks."
+          : "Your saved policies are safe. The server didn't answer, so try again in a moment."}
+      </p>
+      {!isFeatureOff && (
+        <Button onClick={onRetry} size="sm" variant="outline" className="mt-5">
+          Try again
+        </Button>
+      )}
     </div>
   );
 }

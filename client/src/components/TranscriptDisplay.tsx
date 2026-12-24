@@ -1,9 +1,14 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { User, Bot } from 'lucide-react';
-import { TranscriptEntry } from '@/hooks/useVoiceAgent';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useEffect, useRef } from 'react';
+
+interface TranscriptEntry {
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: Date;
+}
 
 interface TranscriptDisplayProps {
   transcript: TranscriptEntry[];

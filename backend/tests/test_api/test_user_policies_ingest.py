@@ -6,7 +6,6 @@ from typing import Any, NoReturn
 
 import pytest
 
-import plaindr.pipelines.feature.orchestrator as orch
 from plaindr.api.routers import user_policies as up
 from plaindr.models.company import CompanyDocument
 
@@ -86,13 +85,6 @@ def _accept_content(monkeypatch: pytest.MonkeyPatch) -> None:
 # Tests
 # ---------------------------------------------------------------------------
 
-# NOTE: _promote_one imports `_upsert_and_sync` with a late import inside
-# the function body:  `from plaindr.pipelines.feature.orchestrator import ...`
-# Patching the *source* module attribute (orch._upsert_and_sync) is therefore
-# the correct target — the `from ... import` resolves at call time, so the
-# patched value is picked up.
-
-
 def test_promote_new_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     """New URL (no existing canonical) → scrape, upsert, return 'promoted'."""
     company = CompanyDocument(name="OpenAI", main_url="https://openai.com")
@@ -106,8 +98,8 @@ def test_promote_new_policy(monkeypatch: pytest.MonkeyPatch) -> None:
 
     synced: dict[str, Any] = {}
     monkeypatch.setattr(
-        orch,
-        "_upsert_and_sync",
+        up,
+        "save_policy",
         lambda doc, s, st, store, res: synced.setdefault("doc", doc),
     )
 
@@ -121,7 +113,7 @@ def test_promote_new_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     assert result == "promoted"
-    assert "doc" in synced, "_upsert_and_sync was never called"
+    assert "doc" in synced, "save_policy was never called"
     assert synced["doc"].author_id == company.id
     assert synced["doc"].policy_type == "privacy"
     assert synced["doc"].id == "a" * 32
@@ -140,8 +132,8 @@ def test_promote_unchanged_when_hash_matches(monkeypatch: pytest.MonkeyPatch) ->
 
     upsert_called: list[bool] = []
     monkeypatch.setattr(
-        orch,
-        "_upsert_and_sync",
+        up,
+        "save_policy",
         lambda *a, **kw: upsert_called.append(True),
     )
 
@@ -155,7 +147,7 @@ def test_promote_unchanged_when_hash_matches(monkeypatch: pytest.MonkeyPatch) ->
     )
 
     assert result == "unchanged"
-    assert not upsert_called, "_upsert_and_sync should not be called for unchanged content"
+    assert not upsert_called, "save_policy should not be called for unchanged content"
 
 
 def test_promote_failed_on_scrape_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -170,8 +162,8 @@ def test_promote_failed_on_scrape_error(monkeypatch: pytest.MonkeyPatch) -> None
 
     upsert_called: list[bool] = []
     monkeypatch.setattr(
-        orch,
-        "_upsert_and_sync",
+        up,
+        "save_policy",
         lambda *a, **kw: upsert_called.append(True),
     )
 
@@ -200,8 +192,8 @@ def test_promote_failed_on_empty_markdown(monkeypatch: pytest.MonkeyPatch) -> No
 
     upsert_called: list[bool] = []
     monkeypatch.setattr(
-        orch,
-        "_upsert_and_sync",
+        up,
+        "save_policy",
         lambda *a, **kw: upsert_called.append(True),
     )
 
@@ -232,8 +224,8 @@ def test_promote_updated_when_hash_differs(monkeypatch: pytest.MonkeyPatch) -> N
 
     synced: dict[str, Any] = {}
     monkeypatch.setattr(
-        orch,
-        "_upsert_and_sync",
+        up,
+        "save_policy",
         lambda doc, s, st, store, res: synced.setdefault("doc", doc),
     )
 
@@ -247,12 +239,12 @@ def test_promote_updated_when_hash_differs(monkeypatch: pytest.MonkeyPatch) -> N
     )
 
     assert result == "updated"
-    assert "doc" in synced, "_upsert_and_sync was never called"
+    assert "doc" in synced, "save_policy was never called"
     assert synced["doc"].previous_version_id == "b" * 32
 
 
 def test_promote_failed_when_upsert_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Storage/LLM failure inside _upsert_and_sync → return 'failed'."""
+    """Storage/LLM failure inside save_policy → return 'failed'."""
     company = CompanyDocument(name="OpenAI", main_url="https://openai.com")
     _accept_content(monkeypatch)
 
@@ -265,7 +257,7 @@ def test_promote_failed_when_upsert_raises(monkeypatch: pytest.MonkeyPatch) -> N
     def _raise_storage_error(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("storage down")
 
-    monkeypatch.setattr(orch, "_upsert_and_sync", _raise_storage_error)
+    monkeypatch.setattr(up, "save_policy", _raise_storage_error)
 
     result = up._promote_one(
         company=company,
@@ -298,7 +290,7 @@ def test_promote_leaves_canonical_untouched_when_flag_off(
     )
     upsert_called: list[bool] = []
     monkeypatch.setattr(
-        orch, "_upsert_and_sync", lambda *a, **k: upsert_called.append(True)
+        up, "save_policy", lambda *a, **k: upsert_called.append(True)
     )
 
     result = up._promote_one(
@@ -327,7 +319,7 @@ def test_promote_failed_when_content_invalid(
     )
     upsert_called: list[bool] = []
     monkeypatch.setattr(
-        orch, "_upsert_and_sync", lambda *a, **k: upsert_called.append(True)
+        up, "save_policy", lambda *a, **k: upsert_called.append(True)
     )
 
     result = up._promote_one(

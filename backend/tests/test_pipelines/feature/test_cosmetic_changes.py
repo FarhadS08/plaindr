@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 
-import plaindr.pipelines.feature.orchestrator as orch
+import plaindr.pipelines.feature.policy_writer as writer
 from plaindr.models.diff import PolicyChangeAnalysis
 from plaindr.models.policy import PolicyDocument
-from plaindr.pipelines.feature.orchestrator import PipelineResult
+from plaindr.pipelines.feature.run_result import PipelineResult
 
 OLD = "# Terms\n\nYou keep every right to the content that you upload."
 NEW = f"{OLD}\n\nAsk our chat assistant anything about Acme."
@@ -23,8 +23,8 @@ def _save(analysis: PolicyChangeAnalysis | Exception):
     storage, store, result = MagicMock(), MagicMock(), PipelineResult()
     store.get_policy_by_source_url.return_value = saved
     store.get_company_name.return_value = "Acme"
-    with patch.object(orch, "analyze_policy_change", side_effect=[analysis]):
-        orch._upsert_and_sync(
+    with patch.object(writer, "analyze_policy_change", side_effect=[analysis]):
+        writer.save_policy(
             saved.model_copy(update={"id": "1" * 32, "content": NEW}),
             SimpleNamespace(policies_bucket="policies"), storage, store, result,
         )

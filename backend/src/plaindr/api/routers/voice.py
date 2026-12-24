@@ -28,7 +28,7 @@ from plaindr.clients.elevenlabs import ElevenLabsError, create_signed_url
 from plaindr.clients.policy_store import PolicyStore
 from plaindr.clients.supabase_table import SupabaseTableClient
 from plaindr.config import Settings
-from plaindr.pipelines.inference.retriever import query_voice
+from plaindr.pipelines.inference.voice import query_voice
 
 logger = logging.getLogger(__name__)
 

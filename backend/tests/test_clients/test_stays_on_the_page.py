@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
+from plaindr.clients import playwright
 from plaindr.clients._shared import left_the_page
 from plaindr.clients.firecrawl import FirecrawlClient
 from plaindr.clients.playwright import PlaywrightClient
@@ -67,7 +68,9 @@ def site() -> Iterator[str]:
 
 
 @pytest.fixture
-def browser(tmp_path) -> Iterator[PlaywrightClient]:
+def browser(tmp_path, monkeypatch) -> Iterator[PlaywrightClient]:
+    # The test site runs on this computer, which the client refuses to read.
+    monkeypatch.setattr(playwright, "resolve_and_assert_public", lambda url: url)
     client = PlaywrightClient(
         SimpleNamespace(
             playwright_headless=True,

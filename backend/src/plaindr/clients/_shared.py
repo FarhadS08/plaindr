@@ -12,7 +12,7 @@ import re
 import time
 from urllib.parse import urljoin, urlparse
 
-import httpx
+from plaindr.utils.url_guard import public_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -188,10 +188,7 @@ def extract_pdf_from_url(url: str) -> str:
                 "Downloading PDF from %s (attempt %d/%d)",
                 url, attempt, _PDF_MAX_RETRIES,
             )
-            with httpx.Client(
-                follow_redirects=True,
-                timeout=_PDF_TIMEOUT,
-            ) as client:
+            with public_http_client(timeout=_PDF_TIMEOUT) as client:
                 response = client.get(url)
                 response.raise_for_status()
 

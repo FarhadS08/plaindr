@@ -3,9 +3,12 @@
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+from plaindr.clients.protocol import OutOfCreditsError
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
 from plaindr.pipelines.feature.scraper import (
+    ScrapeErrorType,
     _is_pdf_url,
+    scrape_batch,
     scrape_task,
     scrape_task_with_escalation,
 )
@@ -172,3 +175,19 @@ class TestSmartEscalation:
 
         assert not result.success
         assert "Detected marketing page" in result.error
+
+
+class TestOutOfCredits:
+    def test_a_batch_stops_instead_of_sending_refused_requests(self) -> None:
+        client = MagicMock()
+        client.scrape_with_pagination.side_effect = OutOfCreditsError("no credits")
+        results = scrape_batch(client, [_make_task() for _ in range(3)])
+        assert [r.error_type for r in results] == [ScrapeErrorType.OUT_OF_CREDITS]
+
+    def test_the_ai_agent_and_the_last_resort_are_not_retried(self) -> None:
+        client, agent = MagicMock(), MagicMock()
+        client.scrape.side_effect = OutOfCreditsError("no credits")
+        agent.agent_extract_policy.side_effect = OutOfCreditsError("no credits")
+        result = scrape_task_with_escalation(client, _make_task(), "too short", agent)
+        assert result.error_type is ScrapeErrorType.OUT_OF_CREDITS
+        assert client.scrape.call_count == agent.agent_extract_policy.call_count == 1

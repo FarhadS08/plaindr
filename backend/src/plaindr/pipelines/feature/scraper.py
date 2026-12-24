@@ -21,7 +21,11 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from plaindr.clients.protocol import AgentProtocol, ScraperProtocol
+from plaindr.clients.protocol import (
+    AgentProtocol,
+    OutOfCreditsError,
+    ScraperProtocol,
+)
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
 
 
@@ -36,6 +40,7 @@ class ScrapeErrorType(Enum):
     TIMEOUT = "timeout"
     RATE_LIMIT = "rate_limit"
     AUTH_ERROR = "auth_error"
+    OUT_OF_CREDITS = "out_of_credits"
     NETWORK_ERROR = "network_error"
     EMPTY_RESPONSE = "empty_response"
     CONTENT_REJECTED = "content_rejected"
@@ -47,6 +52,8 @@ def _classify_error(error: Exception | str | None) -> ScrapeErrorType:
     """Classify an exception or error string into a category."""
     if error is None:
         return ScrapeErrorType.NONE
+    if isinstance(error, OutOfCreditsError):
+        return ScrapeErrorType.OUT_OF_CREDITS
 
     msg = str(error).lower()
 
@@ -184,20 +191,24 @@ def scrape_task(
             pages_concatenated=pages,
         )
     except Exception as e:
-        error_type = _classify_error(e)
-        logger.error(
-            "Failed to scrape %s [%s]: %s",
-            task.policy_url,
-            error_type.value,
-            e,
-        )
-        return ScrapeResult(
-            task=task,
-            raw_markdown="",
-            success=False,
-            error=str(e),
-            error_type=error_type,
-        )
+        return _failed_scrape(task, e)
+
+
+def _failed_scrape(task: ScrapingTask, error: Exception) -> ScrapeResult:
+    error_type = _classify_error(error)
+    logger.error(
+        "Failed to scrape %s [%s]: %s",
+        task.policy_url,
+        error_type.value,
+        error,
+    )
+    return ScrapeResult(
+        task=task,
+        raw_markdown="",
+        success=False,
+        error=str(error),
+        error_type=error_type,
+    )
 
 
 def scrape_task_with_escalation(
@@ -232,7 +243,10 @@ def scrape_task_with_escalation(
             "Spark escalation empty, trying basic scrape with retry: %s",
             task.policy_url,
         )
-        markdown = _scrape_basic_with_retry(client, task)
+        try:
+            markdown = _scrape_basic_with_retry(client, task)
+        except OutOfCreditsError as e:
+            return _failed_scrape(task, e)
         tier_used = 3
 
     if not markdown.strip():
@@ -279,6 +293,9 @@ def _scrape_with_spark_retry(
                 _SPARK_MAX_RETRIES,
                 task.policy_url,
             )
+        except OutOfCreditsError as e:
+            logger.warning("No AI agent for %s: %s", task.policy_url, e)
+            return ""
         except Exception as e:
             last_error = e
             logger.warning(
@@ -322,6 +339,8 @@ def _scrape_basic_with_retry(
                 _BASIC_MAX_RETRIES,
                 task.policy_url,
             )
+        except OutOfCreditsError:
+            raise  # asking again gets the same answer
         except Exception as e:
             last_error = e
             logger.warning(
@@ -349,7 +368,7 @@ def scrape_batch(
     tasks: list[ScrapingTask],
     agent: AgentProtocol | None = None,
 ) -> list[ScrapeResult]:
-    """Scrape a list of tasks sequentially, returning all results."""
+    """Scrape a list of tasks one by one, until the credits run out."""
     results: list[ScrapeResult] = []
     for i, task in enumerate(tasks, 1):
         logger.info(
@@ -358,7 +377,11 @@ def scrape_batch(
             len(tasks),
             task.policy_url,
         )
-        results.append(scrape_task(client, task, agent=agent))
+        result = scrape_task(client, task, agent=agent)
+        results.append(result)
+        if result.error_type is ScrapeErrorType.OUT_OF_CREDITS:
+            logger.error("Out of credits, %d URLs not scraped", len(tasks) - i)
+            break
     return results
 
 

@@ -1,13 +1,13 @@
 """Regression tests for PostgREST filter-injection hardening.
 
-`_fetch_user_policies_for_scope` interpolates scope ids into PostgREST's
+`_fetch_rows` interpolates scope ids into PostgREST's
 `or=` grammar. `_safe_scope_id` must drop anything that could break out of
 a single filter clause (commas, dots/operators, wildcards, whitespace).
 """
 
 import pytest
 
-from plaindr.pipelines.inference.retriever import _safe_scope_id
+from plaindr.pipelines.inference.user_documents import _safe_scope_id
 
 
 @pytest.mark.parametrize(

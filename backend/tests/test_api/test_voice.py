@@ -18,7 +18,7 @@ from plaindr.api.dependencies import (
 )
 from plaindr.api.routers import voice
 from plaindr.clients.elevenlabs import ElevenLabsError
-from plaindr.pipelines.inference.retriever import RAGResponse
+from plaindr.pipelines.inference.documents import RAGResponse
 
 _AUTH = {"Authorization": "Bearer good-token"}
 

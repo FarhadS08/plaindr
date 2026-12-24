@@ -9,6 +9,7 @@
  * with a rewrite proxy continue to work.
  */
 
+import { readEvents, StreamTimeoutError } from "./eventStream";
 import { supabase } from "./supabase";
 
 const RAW_BASE = import.meta.env.VITE_API_URL ?? "";
@@ -96,6 +97,12 @@ export type QueryRequest = {
   organization_id?: string | null;
 };
 
+type AnswerEvent =
+  | { type: "sources"; sources: QuerySource[] }
+  | { type: "token"; text: string }
+  | { type: "error"; message?: string }
+  | { type: "done" };
+
 /** The backend caps `QueryRequest.question` at this many characters. */
 export const MAX_QUESTION_CHARS = 2000;
 
@@ -182,6 +189,43 @@ async function request<T>(
   }
 }
 
+/** Send a request whose answer arrives as a stream of events. */
+async function openEventStream(
+  path: string,
+  body: unknown,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<ReadableStream<Uint8Array>> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) {
+    const detail = errorDetail(await res.text().catch(() => "")).slice(0, 300);
+    const status = `${res.status} ${res.statusText}`.trim();
+    throw new Error(`Request failed (${status})${detail && `: ${detail}`}`);
+  }
+  const contentType = res.headers.get("content-type") || "none";
+  if (!contentType.includes("text/event-stream") || !res.body) {
+    throw new Error(
+      `Unexpected response from the server (content-type "${contentType}"). ` +
+        "Check that VITE_API_URL points at the Plaindr API."
+    );
+  }
+  return res.body;
+}
+
+function isAbort(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === "AbortError";
+}
+
+// The first event can take a while: the backend may have to load its policies
+// and plan the search. After that, events follow each other closely.
+const FIRST_EVENT_MS = 90_000;
+const NEXT_EVENT_MS = 30_000;
+
 // ---------- Endpoints ----------
 
 export const api = {
@@ -233,12 +277,8 @@ export const api = {
     }),
 
   /**
-   * Streams a RAG answer via Server-Sent Events-style `fetch` reader.
-   * The backend emits newline-delimited JSON frames, each one of:
-   *   {"type":"sources", ...}
-   *   {"type":"token", "text": "..."}
-   *   {"type":"done"}
-   *   {"type":"error", "message": "..."}
+   * Stream the answer to a question. Ends with exactly one call of `onDone`
+   * or `onError`, or with none if the caller aborts.
    */
   async streamQuery(
     body: QueryRequest,
@@ -248,169 +288,53 @@ export const api = {
       onDone?: () => void;
       onError?: (err: unknown) => void;
       signal?: AbortSignal;
-    },
-  ): Promise<void> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/query/stream`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(await authHeaders()),
-        },
-        body: JSON.stringify(body),
-        signal: handlers.signal,
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        const detail = errorDetail(text).slice(0, 300);
-        throw new Error(
-          `Answer request failed (${res.status}${res.statusText ? ` ${res.statusText}` : ""})${detail ? `: ${detail}` : ""}`,
-        );
-      }
-      const contentType = res.headers.get("content-type") ?? "";
-      if (!contentType.includes("text/event-stream")) {
-        throw new Error(
-          `Unexpected response from the answer service (content-type "${contentType || "none"}"). ` +
-            "Check that VITE_API_URL points at the Plaindr API.",
-        );
-      }
-      if (!res.body) {
-        throw new Error("Answer service returned an empty response.");
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      // Guard against duplicate onDone — the SSE `{"type":"done"}` frame
-      // and the stream-end fallback would each fire it, persisting the
-      // assistant message twice.
-      let doneFired = false;
-      const closeReader = () => {
-        try {
-          reader.cancel().catch(() => {});
-        } catch {
-          /* ignore */
-        }
-      };
-      const fireDone = () => {
-        if (doneFired) return;
-        doneFired = true;
-        handlers.onDone?.();
-        closeReader();
-      };
-
-      // Set when the stream must end in onError rather than onDone
-      // (backend error frame, or nothing arrived before the deadline).
-      let failure = null as Error | null;
-
-      // Safety net: if the server's `{type:done}` frame never reaches us
-      // (proxy buffered the final flush, connection held open, etc.) we
-      // still need to end the UI's streaming state. The first frame can
-      // take a while (cold store load + planner), so we wait up to
-      // FIRST_FRAME_MS for it and treat that as a failure; after that,
-      // BETWEEN_FRAMES_MS of silence means the answer is complete.
-      let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
-      const FIRST_FRAME_MS = 90_000;
-      const BETWEEN_FRAMES_MS = 30_000;
-      let gotFrame = false;
-      const resetInactivity = () => {
-        if (inactivityTimer) clearTimeout(inactivityTimer);
-        inactivityTimer = setTimeout(
-          () => {
-            if (gotFrame) {
-              fireDone();
-            } else {
-              failure = new Error(
-                "The answer service didn't respond in time. Please try again.",
-              );
-              closeReader();
-            }
-          },
-          gotFrame ? BETWEEN_FRAMES_MS : FIRST_FRAME_MS,
-        );
-      };
-      resetInactivity();
-
-      let buffer = "";
-      try {
-        outer: while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split(/\n\n+/);
-          buffer = frames.pop() ?? "";
-          for (const frame of frames) {
-            const lines = frame.split(/\n/).map(l => l.trim()).filter(Boolean);
-            for (const line of lines) {
-              const payload = line.startsWith("data:") ? line.slice(5).trim() : line;
-              if (!payload || payload === "[DONE]") continue;
-              let parsed: {
-                type?: unknown;
-                sources?: unknown;
-                text?: unknown;
-                message?: unknown;
-              };
-              try {
-                parsed = JSON.parse(payload);
-              } catch {
-                continue; // ignore malformed line
-              }
-              if (!parsed || typeof parsed !== "object") continue;
-              if (parsed.type === "sources" && Array.isArray(parsed.sources)) {
-                gotFrame = true;
-                handlers.onSources?.(parsed.sources as QuerySource[]);
-                resetInactivity();
-              } else if (parsed.type === "token" && typeof parsed.text === "string") {
-                gotFrame = true;
-                handlers.onToken?.(parsed.text);
-                resetInactivity();
-              } else if (parsed.type === "error") {
-                failure = new Error(
-                  typeof parsed.message === "string" && parsed.message
-                    ? parsed.message
-                    : "The answer service returned an error.",
-                );
-                closeReader();
-                break outer;
-              } else if (parsed.type === "done") {
-                fireDone();
-                break outer;
-              }
-            }
-          }
-        }
-        if (buffer.trim()) {
-          const payload = buffer.startsWith("data:") ? buffer.slice(5).trim() : buffer.trim();
-          try {
-            const parsed = JSON.parse(payload);
-            if (parsed.type === "token" && typeof parsed.text === "string") {
-              handlers.onToken?.(parsed.text);
-            } else if (parsed.type === "error" && !failure) {
-              failure = new Error(
-                typeof parsed.message === "string" && parsed.message
-                  ? parsed.message
-                  : "The answer service returned an error.",
-              );
-            }
-          } catch {
-            // ignore
-          }
-        }
-      } finally {
-        if (inactivityTimer) clearTimeout(inactivityTimer);
-      }
-      if (failure && !doneFired) throw failure;
-      fireDone();
-    } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") return;
-      handlers.onError?.(err);
     }
+  ): Promise<void> {
+    let started = false;
+    try {
+      const stream = await openEventStream(
+        "/api/query/stream",
+        body,
+        await authHeaders(),
+        handlers.signal
+      );
+      const events = readEvents<AnswerEvent>(stream, () =>
+        started ? NEXT_EVENT_MS : FIRST_EVENT_MS
+      );
+      for await (const event of events) {
+        started = true;
+        if (event.type === "done") break;
+        if (event.type === "sources") handlers.onSources?.(event.sources);
+        if (event.type === "token") handlers.onToken?.(event.text);
+        if (event.type === "error") {
+          throw new Error(
+            event.message || "The answer service returned an error."
+          );
+        }
+      }
+    } catch (error) {
+      if (isAbort(error)) return;
+      const timedOut = error instanceof StreamTimeoutError;
+      // Proxies sometimes swallow the last event and keep the connection
+      // open. Once an answer has started, silence means it is complete.
+      if (!timedOut || !started) {
+        handlers.onError?.(
+          timedOut
+            ? new Error(
+                "The answer service didn't respond in time. Please try again."
+              )
+            : error
+        );
+        return;
+      }
+    }
+    handlers.onDone?.();
   },
 
   /**
-   * Streams the Library ingest flow via Server-Sent Events. The backend
-   * scrapes the selected policies one by one and emits newline-delimited
-   * JSON frames (see `IngestEvent`). Hits FastAPI directly (like
-   * `streamQuery`), so the caller passes the Supabase access token for
-   * the `Authorization` header.
+   * Add policies to the library. The backend reads the pages one by one and
+   * reports on each. Resolves when the stream ends, which without a "done"
+   * event means that it was cut off.
    */
   async ingestPoliciesStream(
     body: {
@@ -423,50 +347,20 @@ export const api = {
       onError?: (err: unknown) => void;
       signal?: AbortSignal;
       accessToken: string;
-    },
+    }
   ): Promise<void> {
     try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/user-policies/ingest-stream`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${handlers.accessToken}`,
-          },
-          body: JSON.stringify(body),
-          signal: handlers.signal,
-        },
+      const stream = await openEventStream(
+        "/api/user-policies/ingest-stream",
+        body,
+        { Authorization: `Bearer ${handlers.accessToken}` },
+        handlers.signal
       );
-      if (!res.ok || !res.body) {
-        throw new Error(`Ingest failed: ${res.status} ${res.statusText}`);
+      for await (const event of readEvents<IngestEvent>(stream)) {
+        handlers.onEvent(event);
       }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split(/\n\n+/);
-        buffer = frames.pop() ?? "";
-        for (const frame of frames) {
-          for (const line of frame.split(/\n/)) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith("data:")) continue;
-            const payload = trimmed.slice(5).trim();
-            if (!payload) continue;
-            try {
-              handlers.onEvent(JSON.parse(payload) as IngestEvent);
-            } catch {
-              /* ignore malformed frame */
-            }
-          }
-        }
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") return;
-      handlers.onError?.(err);
+    } catch (error) {
+      if (!isAbort(error)) handlers.onError?.(error);
     }
   },
 };
