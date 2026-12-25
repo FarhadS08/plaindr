@@ -199,9 +199,7 @@ def _row_visible_to_caller(
     if row.get("user_id") == caller_user_id:
         return True
     org_id = row.get("organization_id")
-    if org_id and table.is_org_member(caller_user_id, str(org_id)):
-        return True
-    return False
+    return bool(org_id and table.is_org_member(caller_user_id, str(org_id)))
 
 
 def _assert_owned_storage_path(row: dict[str, Any], storage_path: str) -> None:
