@@ -412,7 +412,9 @@ class TestRealPoliciesThatSoundLikeErrorPages:
         result = validate_content(f"{sentence}\n\n{self.BODY}", "https://a.com/terms")
         assert result.is_valid, result.rejection_reason
 
-    @pytest.mark.parametrize("heading", ["# 404 Not here", "# Page not found", "# Error 500"])
+    @pytest.mark.parametrize(
+        "heading", ["# 404 Not here", "# Page not found", "# Error 500"]
+    )
     def test_error_page_with_a_long_menu_is_still_rejected(self, heading: str) -> None:
         result = validate_content(f"{heading}\n\n{self.BODY}", "https://a.com/terms")
         assert not result.is_valid

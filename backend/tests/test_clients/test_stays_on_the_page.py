@@ -118,10 +118,15 @@ class FakeFirecrawl:
         scripts = [a["script"] for a in options["actions"] if "script" in a]
         assert scripts[0] == "location.href", "must note the address before clicking"
         return SimpleNamespace(
-            markdown="# Terms of Service, opened" if self.ended == self.landed else "# Home",
+            markdown=(
+                "# Terms of Service, opened"
+                if self.ended == self.landed
+                else "# Home"
+            ),
             actions={
                 "javascriptReturns": [{"type": "string", "value": self.landed}]
-                + [{"type": "unknown", "value": {"type": "undefined"}}] * len(scripts[1:])
+                + [{"type": "unknown", "value": {"type": "undefined"}}]
+                * len(scripts[1:])
             },
             metadata=SimpleNamespace(url=self.ended),
         )

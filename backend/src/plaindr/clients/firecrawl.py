@@ -118,7 +118,10 @@ class FirecrawlClient:
             {"type": "wait", "milliseconds": 2000},
             {"type": "executeJavascript", "script": "location.href"},
             # 2. Dismiss cookie consent / GDPR banners (no-op if not present)
-            {"type": "executeJavascript", "script": safe_click_script(COOKIE_SELECTORS)},
+            {
+                "type": "executeJavascript",
+                "script": safe_click_script(COOKIE_SELECTORS),
+            },
             {"type": "wait", "milliseconds": 500},
             # 3. Scroll down to trigger lazy-loaded content
             {"type": "scroll", "direction": "down", "amount": 5},

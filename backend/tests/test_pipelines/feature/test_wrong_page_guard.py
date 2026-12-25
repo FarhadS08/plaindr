@@ -99,7 +99,8 @@ def test_a_failed_second_reading_does_not_stop_the_run() -> None:
 def test_wrong_pages_everywhere_mark_the_run_as_failed() -> None:
     result = PipelineResult(tasks_total=10, scrape_success=10, wrong_page=6)
     assert "6 of 10" in (result.failure_reason() or "")
-    assert PipelineResult(tasks_total=10, scrape_success=10, wrong_page=2).failure_reason() is None
+    result = PipelineResult(tasks_total=10, scrape_success=10, wrong_page=2)
+    assert result.failure_reason() is None
 
 
 @pytest.mark.parametrize(
