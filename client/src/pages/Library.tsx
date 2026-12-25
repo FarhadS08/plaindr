@@ -57,9 +57,15 @@ export default function Library() {
   );
   const utils = trpc.useUtils();
 
-  const list = trpc.userPolicies.list.useQuery({
-    organization_id: organizationId,
-  });
+  const list = trpc.userPolicies.list.useQuery(
+    { organization_id: organizationId },
+    {
+      // "Not found" means the library is switched off: asking again won't help.
+      retry: (failureCount, error) =>
+        error.data?.code !== "NOT_FOUND" && failureCount < 3,
+    },
+  );
+  const isFeatureOff = list.error?.data?.code === "NOT_FOUND";
 
   const del = trpc.userPolicies.delete.useMutation({
     onSuccess: async () => {
@@ -78,10 +84,17 @@ export default function Library() {
     <DashboardShell
       crumbs={[{ label: "Library" }]}
       actions={
-        <Button size="sm" onClick={() => setSubmitOpen(true)} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Add policy
-        </Button>
+        !list.isLoading &&
+        !isFeatureOff && (
+          <Button
+            size="sm"
+            onClick={() => setSubmitOpen(true)}
+            className="gap-2"
+          >
+            <Plus className="h-4 w-4" />
+            Add policy
+          </Button>
+        )
       }
     >
       <div className="max-w-5xl mx-auto py-8 space-y-6">
@@ -91,7 +104,7 @@ export default function Library() {
           <SkeletonTable />
         ) : list.isError && !list.data ? (
           <LoadError
-            isFeatureOff={list.error.data?.code === "NOT_FOUND"}
+            isFeatureOff={isFeatureOff}
             onRetry={() => list.refetch()}
           />
         ) : rows.length === 0 ? (
