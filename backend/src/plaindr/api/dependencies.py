@@ -1,5 +1,6 @@
 """Shared FastAPI dependencies — singleton clients per app lifecycle."""
 
+import threading
 from functools import lru_cache
 
 from fastapi import Depends, Header, HTTPException
@@ -20,11 +21,21 @@ def get_storage_client() -> SupabaseStorageClient:
     return SupabaseStorageClient(get_settings())
 
 
+# lru_cache alone lets simultaneous first calls each run the function.
+_policy_store_lock = threading.Lock()
+
+
 @lru_cache
-def get_policy_store() -> PolicyStore:
+def _load_policy_store() -> PolicyStore:
     store = PolicyStore(get_storage_client(), get_settings())
     store.load()
     return store
+
+
+def get_policy_store() -> PolicyStore:
+    """Return the shared store. The first caller loads it, the others wait."""
+    with _policy_store_lock:
+        return _load_policy_store()
 
 
 def get_table_client(
