@@ -21,6 +21,7 @@ import { EmptyState } from "./chat/EmptyState";
 import { MessageRow } from "./chat/MessageRow";
 import { latestExchange, latestSources, withDraft } from "./chat/messages";
 import { QuestionForm } from "./chat/QuestionForm";
+import { SidePanel } from "./chat/SidePanel";
 import { SourcesRail } from "./chat/SourcesRail";
 import type { AskMode, Message } from "./chat/types";
 import { useCitations } from "./chat/useCitations";
@@ -31,6 +32,9 @@ import { VoiceBar, VoiceHero } from "./chat/VoicePanel";
 // reader is somewhere else and shouldn't be pulled away.
 const FOLLOW_ANSWER_PX = 120;
 
+// From this width on (Tailwind's xl), the sources have a column of their own.
+const SOURCES_FIT = "(min-width: 80rem)";
+
 /**
  * The chat: earlier conversations, the open one, and the sources behind its
  * latest answer.
@@ -38,6 +42,9 @@ const FOLLOW_ANSWER_PX = 120;
  *   ┌──────────┬────────────────────────────┬─────────────────────┐
  *   │ History  │ Conversation               │ Sources             │
  *   └──────────┴────────────────────────────┴─────────────────────┘
+ *
+ * Sources need an xl screen and History an lg one. Below that, buttons in the
+ * header open them as panels.
  *
  * Questions are typed or spoken. Both go through `useAnswers`, so a spoken
  * one is saved and answered in writing just like a typed one, while the
@@ -54,6 +61,7 @@ export function ChatWorkspace() {
   const [question, setQuestion] = useState("");
   const [mode, setMode] = useState<AskMode>("voice");
   const [fullscreen, setFullscreen] = useState(false);
+  const [panel, setPanel] = useState<"history" | "sources" | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const paneRef = useRef<HTMLDivElement | null>(null);
 
@@ -91,6 +99,7 @@ export function ChatWorkspace() {
   const openConversation = useCallback(
     (id: string | null) => {
       setActiveId(id);
+      setPanel(null);
       citations.clear();
     },
     [citations.clear]
@@ -164,7 +173,7 @@ export function ChatWorkspace() {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       if (!answers.isWriting) void submit();
-    } else if (e.key === "Escape" && fullscreen) {
+    } else if (e.key === "Escape" && fullscreen && !e.defaultPrevented) {
       e.preventDefault();
       setFullscreen(false);
     }
@@ -197,28 +206,57 @@ export function ChatWorkspace() {
   }
 
   function jumpToCompany(company: string) {
+    setPanel(null);
     paneRef.current
       ?.querySelector(`[data-company="${CSS.escape(company)}"]`)
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  const citationHandlers = useMemo(
+    () => ({
+      ...citations.handlers,
+      onCitationClick: (index: number) => {
+        citations.handlers.onCitationClick(index);
+        if (!window.matchMedia(SOURCES_FIT).matches) setPanel("sources");
+      },
+    }),
+    [citations.handlers]
+  );
+
+  // The panel's tiles appear only after the click on a citation.
+  function showHighlighted(index: number, tile: HTMLElement | null) {
+    if (index === citations.highlighted) {
+      tile?.scrollIntoView({ block: "center" });
+    }
+  }
+
+  const historyProps = {
+    conversations,
+    isLoading: isLoadingConversations,
+    activeId,
+    onNew: newChat,
+    onSelect: openConversation,
+    onDelete: removeConversation,
+  };
+  const sourcesProps = {
+    sources: isWritingHere ? draft.sources : latestSources(messages),
+    isStreaming: isWritingHere,
+    hoveredCitation: citations.hovered,
+    highlightedCitation: citations.highlighted,
+    lastCited: isWritingHere ? lastCitationIndex(draft.text) : null,
+    onCompanyClick: jumpToCompany,
+  };
+
   return (
     <div
       className={cn(
-        "grid grid-cols-[220px_minmax(0,1fr)_360px] xl:grid-cols-[240px_minmax(0,1fr)_400px] 2xl:grid-cols-[260px_minmax(0,1fr)_440px] h-full w-full bg-background overflow-hidden",
-        fullscreen && "fixed inset-0 z-[60]"
+        "grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)_400px] 2xl:grid-cols-[260px_minmax(0,1fr)_440px] h-full w-full bg-background overflow-hidden",
+        fullscreen && "fixed inset-0 z-50"
       )}
     >
-      <ConversationRail
-        conversations={conversations}
-        isLoading={isLoadingConversations}
-        activeId={activeId}
-        onNew={newChat}
-        onSelect={openConversation}
-        onDelete={removeConversation}
-      />
+      <ConversationRail {...historyProps} className="hidden lg:flex" />
 
-      <section className="flex flex-col min-h-0 border-r border-border">
+      <section className="flex flex-col min-h-0 xl:border-r border-border">
         <ChatHeader
           title={
             activeId
@@ -229,6 +267,9 @@ export function ChatWorkspace() {
           onModeChange={setMode}
           fullscreen={fullscreen}
           onFullscreenChange={setFullscreen}
+          onOpenHistory={() => setPanel("history")}
+          onNew={newChat}
+          onOpenSources={() => setPanel("sources")}
         />
 
         <div ref={paneRef} className="flex-1 min-h-0 overflow-y-auto">
@@ -256,7 +297,7 @@ export function ChatWorkspace() {
                     isStreaming={
                       isWritingHere && message.id === draft?.messageId
                     }
-                    citationCtx={citations.handlers}
+                    citationCtx={citationHandlers}
                     onJumpToPrompt={() => jumpToMessage(message.id)}
                     onFollowUpPick={suggest}
                   />
@@ -282,14 +323,35 @@ export function ChatWorkspace() {
       </section>
 
       <SourcesRail
-        sources={isWritingHere ? draft.sources : latestSources(messages)}
-        isStreaming={isWritingHere}
-        hoveredCitation={citations.hovered}
-        highlightedCitation={citations.highlighted}
-        lastCited={isWritingHere ? lastCitationIndex(draft.text) : null}
+        {...sourcesProps}
         registerRef={citations.registerTile}
-        onCompanyClick={jumpToCompany}
+        className="hidden xl:flex"
       />
+
+      <SidePanel
+        title="History"
+        side="left"
+        open={panel === "history"}
+        onClose={() => setPanel(null)}
+      >
+        {/* The padding keeps the count clear of the close button. */}
+        <ConversationRail
+          {...historyProps}
+          className="flex-1 border-r-0 [&>div:first-child]:pr-10"
+        />
+      </SidePanel>
+      <SidePanel
+        title="Sources"
+        side="right"
+        open={panel === "sources"}
+        onClose={() => setPanel(null)}
+      >
+        <SourcesRail
+          {...sourcesProps}
+          registerRef={showHighlighted}
+          className="flex-1"
+        />
+      </SidePanel>
     </div>
   );
 }

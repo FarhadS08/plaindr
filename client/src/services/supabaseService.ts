@@ -50,7 +50,7 @@ export async function getConversations(userId: string): Promise<Conversation[]> 
 
   if (error) {
     console.error('[Supabase] Error fetching conversations:', error.message, error.details, error.hint);
-    return [];
+    throw new Error('The conversations could not be loaded');
   }
 
   console.log('[Supabase] Fetched', data?.length || 0, 'conversations');

@@ -1,4 +1,5 @@
-import { novachatPrivacy, retentionChange } from "../support/library";
+import { SUPABASE_URL } from "../support/addresses";
+import { answer, novachatPrivacy, retentionChange } from "../support/library";
 import { expect, test } from "../support/test";
 
 test.use({
@@ -7,9 +8,6 @@ test.use({
   hasTouch: true,
 });
 
-// Two pages are missing because they are too wide today: the library, whose
-// top bar is wider than the screen, and the chat, whose three columns are cut
-// off. Add them here once they fit.
 const PAGES = [
   { path: "/", shows: /read ai policy/i },
   { path: "/dashboard", shows: /policy pulse/i },
@@ -18,6 +16,7 @@ const PAGES = [
     path: `/dashboard/policies/${encodeURIComponent(novachatPrivacy.source_url)}`,
     shows: novachatPrivacy.title,
   },
+  { path: "/dashboard/library", shows: /library isn't available/i },
   { path: `/dashboard/diffs/${retentionChange.id}`, shows: /v1.*v2/ },
 ];
 
@@ -32,4 +31,60 @@ test("the main pages fit on a phone", async ({ page }) => {
       .soft(overflow, `${path} is this many pixels too wide`)
       .toBeLessThanOrEqual(0);
   }
+});
+
+test("a citation opens its source on a phone", async ({ page }) => {
+  const events = [
+    { type: "sources", sources: answer.sources },
+    { type: "token", text: "## Retention\nThirty days [Source 1]." },
+    { type: "done" },
+  ];
+  await page.route("**/api/query/stream", route =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
+    })
+  );
+  await page.goto("/dashboard/chat");
+  await page.getByRole("tab", { name: "Text" }).click();
+  await page.getByPlaceholder(/ask about a policy/i).fill("How long?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+
+  const citation = page.getByRole("button", { name: "[1]" }).first();
+  await citation.tap();
+  const panel = page.getByRole("dialog", { name: "Sources" });
+  await expect(
+    panel.locator(`a[href="${novachatPrivacy.source_url}"]`)
+  ).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(citation).toBeFocused();
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - screen.width
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("the buttons of a saved conversation can be seen on a phone", async ({
+  page,
+}) => {
+  const now = new Date().toISOString();
+  const conversation = { id: "c1", title: "Retention", updated_at: now };
+  await page.route(`${SUPABASE_URL}/rest/v1/conversations?*`, route =>
+    route.fulfill({ json: [conversation] })
+  );
+  await page.route("**/api/trpc/tags.*", route =>
+    route.fulfill({ json: [{ result: { data: { json: [] } } }] })
+  );
+  await page.goto("/history");
+  await page.getByRole("button", { name: "Open conversations" }).tap();
+
+  const actions = page
+    .getByRole("button", { name: "Edit title" })
+    .locator("..");
+  await expect(actions).toHaveCSS("opacity", "1");
+  await expect(actions).toHaveCSS("pointer-events", "auto");
 });

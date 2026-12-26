@@ -2,6 +2,7 @@ import { MessageSquarePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { ConversationItem } from "./ConversationItem";
 
 type Conversation = { id: string; title: string; updated_at: string };
@@ -14,6 +15,7 @@ export function ConversationRail({
   onNew,
   onSelect,
   onDelete,
+  className,
 }: {
   conversations: Conversation[] | undefined;
   isLoading: boolean;
@@ -21,14 +23,20 @@ export function ConversationRail({
   onNew: () => void;
   onSelect: (id: string) => void;
   onDelete: (conversation: Conversation) => void;
+  className?: string;
 }) {
   return (
-    <aside className="flex flex-col min-h-0 border-r border-border bg-muted/20">
+    <aside
+      className={cn(
+        "flex flex-col min-h-0 border-r border-border bg-muted/20",
+        className
+      )}
+    >
       <div className="h-11 px-3 flex items-center justify-between border-b border-border">
         <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-muted-foreground">
           History
         </span>
-        <span className="text-[10px] font-mono text-muted-foreground/70">
+        <span className="text-[10px] font-mono text-muted-foreground">
           {conversations?.length ?? 0}
         </span>
       </div>

@@ -15,6 +15,7 @@ export function SourcesRail({
   lastCited,
   registerRef,
   onCompanyClick,
+  className,
 }: {
   sources: QuerySource[];
   isStreaming: boolean;
@@ -23,6 +24,7 @@ export function SourcesRail({
   lastCited: number | null;
   registerRef: (idx: number, el: HTMLElement | null) => void;
   onCompanyClick: (company: string) => void;
+  className?: string;
 }) {
   const companies = useMemo(() => {
     const seen = new Map<string, number>();
@@ -35,7 +37,12 @@ export function SourcesRail({
   }, [sources]);
 
   return (
-    <aside className="flex flex-col min-h-0 bg-muted/10">
+    <aside
+      className={cn(
+        "flex flex-col min-h-0 bg-muted/10",
+        className
+      )}
+    >
       {/* header */}
       <div className="h-11 px-3 flex items-center justify-between border-b border-border">
         <div className="flex items-center gap-2 min-w-0">
@@ -49,7 +56,7 @@ export function SourcesRail({
               <StreamDots />
             </span>
           ) : (
-            <span className="text-[10px] font-mono text-muted-foreground/70">
+            <span className="text-[10px] font-mono text-muted-foreground">
               {sources.length} source{sources.length === 1 ? "" : "s"}
             </span>
           )}
@@ -69,7 +76,7 @@ export function SourcesRail({
               </span>
             </div>
             {companies.length === 0 ? (
-              <div className="text-[11px] text-muted-foreground/70">
+              <div className="text-[11px] text-muted-foreground">
                 Waiting for the model to select relevant policies.
               </div>
             ) : (

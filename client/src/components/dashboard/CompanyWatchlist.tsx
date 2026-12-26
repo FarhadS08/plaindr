@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatRelativeTime, riskOf, riskTone } from "./diff-helpers";
+import { revealOnHover } from "@/lib/revealOnHover";
 import { cn } from "@/lib/utils";
 
 /* ─────────────────────────────────────────────────────────────
@@ -265,7 +266,10 @@ function WatchlistRow({
         type="button"
         onClick={onRemove}
         aria-label={`Remove ${company.name} from watchlist`}
-        className="shrink-0 h-7 w-7 rounded-md grid place-items-center text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
+        className={cn(
+          "shrink-0 h-7 w-7 rounded-md grid place-items-center text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10",
+          revealOnHover,
+        )}
       >
         <X className="h-3.5 w-3.5" />
       </button>

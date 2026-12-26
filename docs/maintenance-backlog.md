@@ -15,6 +15,8 @@ This repository is public, so unfixed security weaknesses never go in here.
 
 ## Speed and usability
 
+- Dashboard pages: about 130 texts have too little contrast, mostly the small grey labels (`text-muted-foreground/70`, the sidebar headings, the green and red numbers). The browser suite lists them per page. Medium.
+- `client/src/components/dashboard/DashboardShell.tsx`: a `<main>` inside a `<main>`, and `/sign-up` has none, which confuses screen readers. Small.
 - `client/src/pages/Home.tsx`: the home page still loads 243 kB of compressed JavaScript. Find out which packages it could do without. Medium.
 
 ## Messy code

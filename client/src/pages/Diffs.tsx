@@ -3,6 +3,7 @@ import { Link, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DiffCard } from "@/components/dashboard/DiffCard";
+import { LoadError } from "@/components/LoadError";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, type DiffDocument } from "@/lib/api";
@@ -28,7 +29,12 @@ export default function DiffsPage() {
   const search = useSearch();
   const { date, risk } = parseFilters(search);
 
-  const { data: diffs = [], isLoading } = useQuery({
+  const {
+    data: diffs = [],
+    isPending,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey: ["overview-diffs"],
     queryFn: () => api.recentDiffs(90),
     retry: 1,
@@ -59,12 +65,14 @@ export default function DiffsPage() {
           date={date}
           risk={risk}
           filteredCount={filtered.length}
-          totalCount={diffs.length}
+          totalCount={isLoadingError ? null : diffs.length}
           hasFilter={hasFilter}
         />
 
-        {isLoading ? (
+        {isPending ? (
           <SkeletonList />
+        ) : isLoadingError ? (
+          <LoadError onRetry={() => refetch()} />
         ) : filtered.length === 0 ? (
           <EmptyState
             date={date}
@@ -138,7 +146,8 @@ function Header({
   date: string | null;
   risk: RiskLevel | null;
   filteredCount: number;
-  totalCount: number;
+  /** Null when the changes couldn't be loaded. */
+  totalCount: number | null;
   hasFilter: boolean;
 }) {
   const { label, icon, color } = describeFilter(date, risk);
@@ -152,11 +161,13 @@ function Header({
           </span>
           <h1 className="text-xl font-semibold">{label}</h1>
         </div>
-        <p className="text-[12.5px] text-muted-foreground mt-1.5 font-mono">
-          {hasFilter
-            ? `${filteredCount} of ${totalCount} diff${totalCount === 1 ? "" : "s"}`
-            : `Latest ${totalCount} diff${totalCount === 1 ? "" : "s"}`}
-        </p>
+        {totalCount !== null && (
+          <p className="text-[12.5px] text-muted-foreground mt-1.5 font-mono">
+            {hasFilter
+              ? `${filteredCount} of ${totalCount} diff${totalCount === 1 ? "" : "s"}`
+              : `Latest ${totalCount} diff${totalCount === 1 ? "" : "s"}`}
+          </p>
+        )}
       </div>
       {hasFilter && (
         <Button asChild variant="ghost" size="sm" className="gap-1.5 shrink-0">

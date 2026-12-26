@@ -46,7 +46,7 @@ export function QuestionForm({
               }
             }}
             placeholder="Ask about a policy, company, or recent change…"
-            className="min-h-[40px] max-h-[180px] resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 text-[13.5px] py-2.5"
+            className="min-h-[40px] max-h-[180px] resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 py-2.5"
             rows={1}
           />
           <div className="flex items-center gap-1 self-center">

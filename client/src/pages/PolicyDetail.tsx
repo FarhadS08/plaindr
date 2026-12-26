@@ -5,7 +5,10 @@ import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import {
   api,
   decodeSourceUrlFromRoute,
+  isNotFound,
+  retryUnlessNotFound,
 } from "@/lib/api";
+import { LoadError } from "@/components/LoadError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -33,13 +36,20 @@ export default function PolicyDetailPage() {
     ? decodeSourceUrlFromRoute(params.sourceUrlEncoded)
     : "";
 
-  const { data: policy, isLoading: loadingPolicy } = useQuery({
+  const {
+    data: policy,
+    isPending: loadingPolicy,
+    isLoadingError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["policy", sourceUrl],
     queryFn: () => api.getPolicy(sourceUrl),
     enabled: !!sourceUrl,
+    retry: retryUnlessNotFound,
   });
 
-  const { data: diffs } = useQuery({
+  const { data: diffs, isLoadingError: diffsError } = useQuery({
     queryKey: ["policy-diffs", sourceUrl],
     queryFn: () => api.diffsByUrl(sourceUrl),
     enabled: !!sourceUrl,
@@ -76,7 +86,17 @@ export default function PolicyDetailPage() {
           </div>
         )}
 
-        {!loadingPolicy && policy && (
+        {isLoadingError &&
+          (isNotFound(error) ? (
+            <LoadError
+              title="This policy couldn't be found"
+              hint="It may have been removed, or the link is wrong."
+            />
+          ) : (
+            <LoadError onRetry={() => refetch()} />
+          ))}
+
+        {policy && (
           <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6">
             <div className="min-w-0">
               <header className="flex items-start gap-4 mb-6">
@@ -155,13 +175,15 @@ export default function PolicyDetailPage() {
                     Version history
                   </span>
                   <span className="ml-auto text-[11px] font-mono text-muted-foreground">
-                    {history.length}
+                    {diffsError ? "—" : history.length}
                   </span>
                 </div>
                 <div className="divide-y divide-border">
                   {history.length === 0 && (
                     <div className="px-4 py-6 text-center text-xs text-muted-foreground">
-                      No diffs recorded for this policy yet.
+                      {diffsError
+                        ? "The version history couldn't be loaded."
+                        : "No diffs recorded for this policy yet."}
                     </div>
                   )}
                   {history.map(d => {
