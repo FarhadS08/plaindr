@@ -41,6 +41,14 @@ class _File(NamedTuple):
         return self.name.removesuffix(".md")
 
 
+class _Replacement(NamedTuple):
+    """The copy that takes the place of the saved one."""
+
+    doc: PolicyDocument
+    report: DiffDocument | None  # None if it isn't a new version
+    cosmetic: bool  # Claude judged that only the page around it changed
+
+
 def save_policy(
     doc: PolicyDocument,
     settings: Settings,
@@ -58,23 +66,35 @@ def save_policy(
     company = store.get_company_name(doc.author_id) or doc.title
     file = _file_for(doc, saved, company)
 
-    if saved is None:
-        result.policies_new += 1
-    else:
-        replacement = _replace(saved, doc, company, file, settings, storage, result)
-        if replacement is None:
-            result.policies_unchanged += 1
-            return
-        doc = replacement
-
+    # Archiving comes first: if it fails, the only copy of the old text must
+    # not be overwritten. The change is then found again next week.
+    replacement = None
     try:
+        if saved is not None:
+            replacement = _replace(saved, doc, company, file, settings, storage)
+            if replacement is None:
+                result.policies_unchanged += 1
+                return
+            doc = replacement.doc
         storage.upload_policy(file.folder, file.name, _to_markdown(doc, company))
         store.register_policy(
             doc.model_copy(update={"storage_path": f"{file.folder}/{file.name}"})
         )
     except Exception as e:
+        result.saves_failed += 1
         result.errors.append(f"Storage upload failed {doc.source_url}: {e}")
         logger.exception("Storage upload failed for %s", doc.source_url)
+        return
+
+    if replacement is None:
+        result.policies_new += 1
+    elif replacement.report is not None:
+        result.policies_changed += 1
+        result.diffs_computed += 1
+        result.analyses_failed += replacement.report.analysis is None
+    else:
+        result.policies_unchanged += 1
+        result.cosmetic_changes += replacement.cosmetic
 
 
 def _replace(
@@ -84,8 +104,7 @@ def _replace(
     file: _File,
     settings: Settings,
     storage: SupabaseStorageClient,
-    result: PipelineResult,
-) -> PolicyDocument | None:
+) -> _Replacement | None:
     """Archive the saved copy and return the one that takes its place.
 
     None if there is no reason to replace it.
@@ -101,24 +120,24 @@ def _replace(
         return None
 
     new_version = doc.model_copy(update={"version": saved.version + 1})
-    report = _analyse(saved, new_version, hunks, company, settings, result)
+    report = _analyse(saved, new_version, hunks, company, settings)
     if report is not None:
+        # The text first, so that no report is about a version that is missing.
+        _archive(file, f"v{saved.version}.md", saved.content, storage)
         name = f"v{saved.version}-to-v{new_version.version}.json"
         _archive(file, name, report.model_dump_json(indent=2), storage)
-        _archive(file, f"v{saved.version}.md", saved.content, storage)
-        result.policies_changed += 1
-        result.diffs_computed += 1
-        return new_version
+        return _Replacement(new_version, report, cosmetic=False)
 
     # Keep the new copy, so the same difference isn't analysed (and paid for)
     # again next week, but don't call it a new version. Archive the old one
     # all the same, in case it did matter.
     name = f"v{saved.version}-{saved.id[:8]}.md"
     _archive(file, name, saved.content, storage)
-    result.policies_unchanged += 1
-    if hunks:
-        result.cosmetic_changes += 1
-    return doc.model_copy(update={"version": saved.version})
+    # The date stays too: the site shows it as the time of the last change.
+    same_version = doc.model_copy(
+        update={"version": saved.version, "scraped_at": saved.scraped_at}
+    )
+    return _Replacement(same_version, report=None, cosmetic=bool(hunks))
 
 
 def _changes(saved: PolicyDocument, doc: PolicyDocument) -> list[DiffHunk]:
@@ -142,7 +161,6 @@ def _analyse(
     hunks: list[DiffHunk],
     company: str,
     settings: Settings,
-    result: PipelineResult,
 ) -> DiffDocument | None:
     """Ask Claude what a change means, and return the report to save.
 
@@ -164,7 +182,6 @@ def _analyse(
         )
     except Exception as e:
         error = str(e)
-        result.analyses_failed += 1
         logger.exception("AI analysis failed for %s", old.source_url)
 
     if analysis is not None and not analysis.policy_changed:
@@ -196,10 +213,7 @@ def _analyse(
 def _archive(
     file: _File, name: str, content: str, storage: SupabaseStorageClient
 ) -> None:
-    try:
-        storage.upload_archive(file.folder, file.stem, name, content)
-    except Exception:
-        logger.exception("Failed to archive %s/%s/%s", file.folder, file.stem, name)
+    storage.upload_archive(file.folder, file.stem, name, content)
 
 
 def _file_for(

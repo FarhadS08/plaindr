@@ -13,9 +13,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
+import requests
 from firecrawl import FirecrawlApp
-from firecrawl.v2.utils.error_handler import PaymentRequiredError
+from firecrawl.v2.utils.error_handler import FirecrawlError, PaymentRequiredError
 from pydantic import BaseModel
+from urllib3.exceptions import ReadTimeoutError
 
 from plaindr.clients._shared import (
     COOKIE_SELECTORS,
@@ -27,11 +29,14 @@ from plaindr.clients._shared import (
     is_policy_iframe,
     left_the_page,
 )
-from plaindr.clients.protocol import OutOfCreditsError
+from plaindr.clients.protocol import AgentTimeoutError, OutOfCreditsError
 from plaindr.config import Settings
 from plaindr.utils.url_guard import public_http_client
 
 logger = logging.getLogger(__name__)
+
+_AGENT_TIMEOUT = 120  # seconds for the whole job
+_AGENT_REQUEST_TIMEOUT = 60  # seconds for one request about it
 
 # Re-export shared utilities for backward compatibility with existing tests
 _is_policy_iframe = is_policy_iframe
@@ -45,6 +50,28 @@ def _credits_checked() -> Iterator[None]:
         yield
     except PaymentRequiredError as e:
         raise OutOfCreditsError("Firecrawl has no credits left") from e
+
+
+def _is_timeout(error: Exception) -> bool:
+    """Whether a request to Firecrawl got no answer, or no full one, in time."""
+    if isinstance(error, FirecrawlError):
+        return error.status_code in (408, 504)
+    # requests reports an answer that stops halfway as a lost connection
+    cut_off = isinstance(error, requests.ConnectionError) and any(
+        isinstance(arg, ReadTimeoutError) for arg in error.args
+    )
+    return cut_off or isinstance(error, requests.Timeout)
+
+
+@contextmanager
+def _agent_timeouts_checked() -> Iterator[None]:
+    """Turn a timeout into the error that isn't retried: the job may be running."""
+    try:
+        yield
+    except Exception as e:
+        if _is_timeout(e):
+            raise AgentTimeoutError("Firecrawl didn't answer in time") from e
+        raise
 
 
 class PolicyExtraction(BaseModel):
@@ -65,8 +92,12 @@ class FirecrawlClient:
     """
 
     def __init__(self, settings: Settings) -> None:
-        self._app = FirecrawlApp(
-            api_key=settings.firecrawl_api_key.get_secret_value()
+        api_key = settings.firecrawl_api_key.get_secret_value()
+        self._app = FirecrawlApp(api_key=api_key)
+        # Requests about an agent job are short, but scraping a page may take
+        # minutes. So only the agent's client gets a limit for each request.
+        self._agent_app = FirecrawlApp(
+            api_key=api_key, timeout=_AGENT_REQUEST_TIMEOUT
         )
 
     def scrape(self, url: str) -> str:
@@ -236,6 +267,9 @@ class FirecrawlClient:
 
         This is the most expensive tier — used only when simpler
         approaches return empty or insufficient content.
+
+        Raises AgentTimeoutError if the job takes longer than two minutes or
+        Firecrawl doesn't answer a request in time.
         """
         prompt = (
             f"Navigate to this page and find the {policy_type} policy document. "
@@ -245,32 +279,18 @@ class FirecrawlClient:
             "all headings, sections, and legal text. Do not summarize."
         )
         logger.info("Spark agent navigating %s for %s policy", url, policy_type)
-        import concurrent.futures
-
-        def _run_agent() -> str:
-            resp = self._app.agent(
+        with _credits_checked(), _agent_timeouts_checked():
+            job = self._agent_app.agent(
                 urls=[url],
                 prompt=prompt,
                 schema=PolicyExtraction.model_json_schema(),
                 model="spark-1-mini",
                 strict_constrain_to_urls=False,
-                timeout=60000,
+                timeout=_AGENT_TIMEOUT,
             )
-            if resp.data and isinstance(resp.data, dict):
-                return resp.data.get("policy_text", "")
-            return ""
-
-        # Hard 120s timeout to prevent indefinite hangs
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(_run_agent)
-            try:
-                with _credits_checked():
-                    text = future.result(timeout=120)
-            except concurrent.futures.TimeoutError:
-                logger.warning(
-                    "Spark agent timed out after 120s for %s", url
-                )
-                return ""
+        if job.status == "processing":
+            raise AgentTimeoutError(f"not finished after {_AGENT_TIMEOUT}s")
+        text = job.data.get("policy_text", "") if isinstance(job.data, dict) else ""
         if text:
             logger.info(
                 "Spark agent extracted %d chars from %s",

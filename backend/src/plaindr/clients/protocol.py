@@ -24,6 +24,10 @@ class OutOfCreditsError(Exception):
     """
 
 
+class AgentTimeoutError(Exception):
+    """The AI agent didn't finish a page in time. Trying again costs money again."""
+
+
 @runtime_checkable
 class ScraperProtocol(Protocol):
     """Contract for page-level scraping operations.

@@ -20,6 +20,7 @@ import type { ReactElement, ReactNode } from 'react';
 import {
   cloneElement,
   createContext,
+  Fragment,
   isValidElement,
   useContext,
   useEffect,
@@ -29,6 +30,7 @@ import {
 import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Session, User } from '@supabase/supabase-js';
+import { keepUnchangedUser, startOverForAnotherUser } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import {
   DropdownMenu,
@@ -78,21 +80,25 @@ function normalizeUser(u: User | null): AuthUser | null {
 export function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [userChanges, setUserChanges] = useState(0);
   // Cached tRPC/React Query data belongs to the signed-in user; drop it
-  // on sign-out so the next user in this tab never sees it.
+  // on sign-out and when another user signs in, so nobody sees it but them.
   const queryClient = useQueryClient();
 
   useEffect(() => {
     let alive = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!alive) return;
-      setSession(data.session);
+    const startOver = startOverForAnotherUser(queryClient);
+    const takeSession = (next: Session | null) => {
+      if (startOver(next)) setUserChanges(count => count + 1);
+      setSession(previous => keepUnchangedUser(previous, next));
       setIsLoading(false);
+    };
+    supabase.auth.getSession().then(({ data }) => {
+      if (alive) takeSession(data.session);
     });
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === 'SIGNED_OUT') queryClient.clear();
-      setSession(s);
-      setIsLoading(false);
+      takeSession(s);
     });
     return () => {
       alive = false;
@@ -100,23 +106,28 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
     };
   }, [queryClient]);
 
+  const rawUser = session?.user ?? null;
+  const user = useMemo(() => normalizeUser(rawUser), [rawUser]);
   const value = useMemo<AuthContextType>(
     () => ({
-      user: normalizeUser(session?.user ?? null),
+      user,
       session,
-      rawUser: session?.user ?? null,
-      isAuthenticated: !!session?.user,
+      rawUser,
+      isAuthenticated: !!rawUser,
       isLoading,
       signOut: async () => {
         await supabase.auth.signOut();
         queryClient.clear();
       },
     }),
-    [session, isLoading, queryClient],
+    [user, session, rawUser, isLoading, queryClient],
   );
 
   return (
-    <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+    <AuthContext.Provider value={value}>
+      {/* For another user every page starts over, with nothing of the last. */}
+      <Fragment key={userChanges}>{children}</Fragment>
+    </AuthContext.Provider>
   );
 }
 

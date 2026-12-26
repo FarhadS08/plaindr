@@ -23,6 +23,7 @@ from enum import Enum
 
 from plaindr.clients.protocol import (
     AgentProtocol,
+    AgentTimeoutError,
     OutOfCreditsError,
     ScraperProtocol,
 )
@@ -293,7 +294,7 @@ def _scrape_with_spark_retry(
                 _SPARK_MAX_RETRIES,
                 task.policy_url,
             )
-        except OutOfCreditsError as e:
+        except (OutOfCreditsError, AgentTimeoutError) as e:
             logger.warning("No AI agent for %s: %s", task.policy_url, e)
             return ""
         except Exception as e:
