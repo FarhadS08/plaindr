@@ -15,6 +15,7 @@ export function SourcesRail({
   lastCited,
   registerRef,
   onCompanyClick,
+  className,
 }: {
   sources: QuerySource[];
   isStreaming: boolean;
@@ -23,6 +24,7 @@ export function SourcesRail({
   lastCited: number | null;
   registerRef: (idx: number, el: HTMLElement | null) => void;
   onCompanyClick: (company: string) => void;
+  className?: string;
 }) {
   const companies = useMemo(() => {
     const seen = new Map<string, number>();
@@ -35,7 +37,12 @@ export function SourcesRail({
   }, [sources]);
 
   return (
-    <aside className="flex flex-col min-h-0 bg-muted/10">
+    <aside
+      className={cn(
+        "flex flex-col min-h-0 bg-muted/10",
+        className
+      )}
+    >
       {/* header */}
       <div className="h-11 px-3 flex items-center justify-between border-b border-border">
         <div className="flex items-center gap-2 min-w-0">

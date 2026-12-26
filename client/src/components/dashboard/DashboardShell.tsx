@@ -75,9 +75,9 @@ export function DashboardShell({
       <SignedIn>
         <SidebarProvider style={DEFAULT_STYLE}>
           <AppSidebar />
-          <SidebarInset className="flex flex-col min-h-screen">
+          <SidebarInset className="flex flex-col min-h-screen min-w-0">
             <header className="sticky top-0 z-30 h-14 border-b border-border bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/60">
-              <div className="h-full flex items-center gap-3 px-4">
+              <div className="h-full flex items-center gap-2 sm:gap-3 px-4">
                 <SidebarTrigger className="h-8 w-8 md:hidden" />
                 {crumbs && crumbs.length > 0 && (
                   <Breadcrumb>
@@ -120,7 +120,7 @@ export function DashboardShell({
                   type="button"
                   onClick={() => palette.setOpen(true)}
                   aria-label="Open command palette (⌘K)"
-                  className="hidden md:flex items-center gap-2 h-8 w-72 pl-2.5 pr-2 rounded-md bg-muted/40 border border-border hover:bg-muted/60 hover:border-border text-[13px] text-muted-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="hidden md:flex items-center gap-2 h-8 w-72 min-w-0 pl-2.5 pr-2 rounded-md bg-muted/40 border border-border hover:bg-muted/60 hover:border-border text-[13px] text-muted-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0" />
                   <span className="flex-1 text-left truncate">

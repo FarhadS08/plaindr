@@ -62,7 +62,7 @@ export function ConversationItem({
         className={cn(
           "absolute top-1.5 right-1.5 h-6 w-6 grid place-items-center rounded",
           "text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10",
-          "opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+          "opacity-0 max-lg:opacity-100 group-hover:opacity-100 focus:opacity-100 transition-opacity"
         )}
       >
         <Trash2 className="h-3.5 w-3.5" />
