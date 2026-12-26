@@ -122,8 +122,7 @@ _EVERYDAY_NAMES: frozenset[str] = frozenset({
     "beautiful", "box", "character", "consensus", "copy", "get", "imagine",
     "remove", "together", "workspace", "you",
 })
-# Of these, the ones that quotes or capitals do not turn into a name: "Copy" can
-# be a button.
+# These also follow "and" in ordinary sentences: "open Claude and copy my text".
 _EVERYDAY_VERBS: frozenset[str] = frozenset({"copy", "get", "imagine", "remove", "you"})
 
 
@@ -647,18 +646,24 @@ class PolicyStore:
 
         q_lower = question.lower()
         found: dict[UUID, CompanyDocument] = {}
+        # How the question names the companies in `found`.
+        names: list[str] = []
+        # Companies whose everyday name could be in the question.
+        everyday: dict[UUID, str] = {}
 
         # Layer 1: exact word-boundary match on canonical name or alias
         for alias, cid in self._company_aliases.items():
             company = self._companies_by_id.get(cid)
-            if company is None or cid in found:
+            if company is None:
                 continue
             if alias in _EVERYDAY_NAMES and alias != company.name.lower():
                 matches = self._written_as_name(question, alias)
+                everyday[cid] = alias
             else:
                 matches = self._word_boundary_match(q_lower, alias)
             if matches:
                 found[cid] = company
+                names.append(alias)
 
         # Layer 2: domain match from main_url
         # e.g. question mentions "openai.com" or "openai" anywhere →
@@ -684,12 +689,31 @@ class PolicyStore:
                     or self._word_boundary_match(q_lower, host.replace(".", " "))
                     or self._written_as_name(question, label)
                 )
+                everyday[company.id] = label
             else:
                 matches = len(label) >= 3 and self._word_boundary_match(
                     q_lower, label
                 )
             if matches:
                 found[company.id] = company
+                names.append(label)
+
+        # An everyday name also counts when it is compared with a company found
+        # above: "compare box and canva". Each one found can lead to the next.
+        waiting = {cid: word for cid, word in everyday.items() if cid not in found}
+        while added := {
+            cid: word
+            for cid, word in waiting.items()
+            if self._is_compared(question, word, names)
+        }:
+            for cid, word in added.items():
+                found[cid] = self._companies_by_id[cid]
+                names.append(word)
+                del waiting[cid]
+        if any(self._may_be_compared(question, w, names) for w in waiting.values()):
+            # Answering without that company could drop one side of the
+            # comparison, so leave the choice to the planner.
+            return []
 
         if found:
             return list(found.values())
@@ -736,6 +760,50 @@ class PolicyStore:
                 rf"|^(?i:{word} (?:privacy policy|security policy|terms of))\b",
                 question,
             )
+        )
+
+    @staticmethod
+    def _plain_text(question: str) -> str:
+        """Lowercase, without quotes, brackets and the possessive 's."""
+        text = re.sub(r"['’]s\b", "", question.lower())
+        return re.sub(r"[\"'“”‘’()\[\]]", "", text).strip()
+
+    def _is_compared(self, question: str, word: str, names: list[str]) -> bool:
+        """True if the question clearly compares the word with one of the names."""
+        if not names or word in ("you", "get"):  # Never typed as a name.
+            return False
+        text = self._plain_text(question)
+        name = rf"\b(?:{'|'.join(map(re.escape, names))})\b"
+        versus = r" (?:vs\.?|versus) "
+        link = r",? (?:and|or|with|to) "
+        # The word stands alone: not "copy editors" or "character creation".
+        end = r"(?=$|[.,:;!?]|,? (?:and|or|vs|versus|on|privacy|terms|polic))"
+        return any(
+            re.search(pattern, text)
+            for pattern in (
+                rf"(?:^|[.,:;!?] |\b(?:compare|between) ){word}{versus}{name}",
+                rf"{name}{versus}{word}{end}",
+                rf"\b(?:compare|between) {word}{link}{name}",
+                rf"\b(?:compare|between) (?:{name}, )*{name}{link}{word}{end}",
+            )
+        )
+
+    def _may_be_compared(self, question: str, word: str, names: list[str]) -> bool:
+        """True if the word is joined to one of the names, as in "canva or box"."""
+        if not names:
+            return False
+        text = self._plain_text(question)
+        name = rf"\b(?:{'|'.join(map(re.escape, names))})\b"
+        if word in _EVERYDAY_VERBS and not re.search(
+            r"\b(?:compare|between|vs|versus)\b", text
+        ):
+            # Not "open Claude and copy my text" or "Claude, you know".
+            return word not in ("you", "get") and bool(
+                re.search(rf"\b{word} (?:and|or) {name}|{name} or {word}\b", text)
+            )
+        link = r"(?:, |,? (?:and|or|vs\.?|versus) )"
+        return bool(
+            re.search(rf"\b{word}{link}{name}|{name}{link}{word}\b", text)
         )
 
     def _fuzzy_company_match(

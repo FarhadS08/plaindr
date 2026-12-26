@@ -543,6 +543,43 @@ class TestCompaniesInAQuestion:
     ) -> None:
         assert self._companies(named, question) == companies
 
+    @pytest.mark.parametrize(("question", "companies"), [
+        ("Compare box and canva", {"Box AI", "Canva"}),
+        ("compare canva with box on data use", {"Box AI", "Canva"}),
+        ("Compare ChatGPT, Claude and box", {"Box AI", "ChatGPT", "Claude"}),
+        ("What is the difference between canva and box?", {"Box AI", "Canva"}),
+        ("Box vs Canva: who trains on my files?", {"Box AI", "Canva"}),
+        ("canva vs. box", {"Box AI", "Canva"}),
+        ('"Box" versus "Canva"', {"Box AI", "Canva"}),
+        ("canva vs copy vs box", {"Box AI", "Canva", "Copy.ai"}),
+        ("Copy vs Jasper", {"Copy.ai", "Jasper"}),
+        ("Compare ChatGPT and together", {"ChatGPT", "Together AI"}),
+    ])
+    def test_a_compared_everyday_name_is_found(
+        self, named: PolicyStore, question: str, companies: set[str],
+    ) -> None:
+        assert self._companies(named, question) == companies
+
+    @pytest.mark.parametrize("question", [
+        "Which is stricter on data, box or canva?",
+        "Does canva or box keep files longer?",
+        "Which is stricter, copy or jasper?",
+        "Compare box, canva and claude",
+        "What is the difference between you and ChatGPT?",
+        "Who writes better: ChatGPT vs copy editors?",
+    ])
+    def test_an_unclear_comparison_is_left_to_the_planner(
+        self, named: PolicyStore, question: str,
+    ) -> None:
+        """Answering from the clear name alone would drop the other side."""
+        assert self._companies(named, question) == set()
+
+    def test_together_is_not_a_company_in_a_question_about_two_others(
+        self, named: PolicyStore,
+    ) -> None:
+        question = "Do Claude and ChatGPT share data together and with whom?"
+        assert self._companies(named, question) == {"Claude", "ChatGPT"}
+
     @pytest.mark.parametrize(("question", "company"), [
         ("Does chatgtp train on my chats?", "ChatGPT"),
         ("Is midjurney allowed to sell my images?", "Midjourney"),
