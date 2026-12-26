@@ -1,6 +1,7 @@
 """Shared FastAPI dependencies — singleton clients per app lifecycle."""
 
 import threading
+import time
 from functools import lru_cache
 
 from fastapi import Depends, Header, HTTPException
@@ -24,17 +25,40 @@ def get_storage_client() -> SupabaseStorageClient:
 # lru_cache alone lets simultaneous first calls each run the function.
 _policy_store_lock = threading.Lock()
 
+# A failed load takes half a minute or more, so requests don't repeat it at once.
+_FAILED_LOAD_PAUSE = 15  # seconds
+_last_failure: float | None = None
+
 
 @lru_cache
 def _load_policy_store() -> PolicyStore:
-    store = PolicyStore(get_storage_client(), get_settings())
-    store.load()
+    global _last_failure
+    try:
+        store = PolicyStore(get_storage_client(), get_settings())
+        store.load()
+    except Exception:
+        _last_failure = time.monotonic()
+        raise
+    _last_failure = None
     return store
 
 
 def get_policy_store() -> PolicyStore:
-    """Return the shared store. The first caller loads it, the others wait."""
+    """Return the shared store. The first caller loads it, the others wait.
+
+    Shortly after a failed load, callers get a 503 instead.
+    """
     with _policy_store_lock:
+        # Checked with the lock held, for those who waited for the failed load.
+        if (
+            _last_failure is not None
+            and time.monotonic() - _last_failure < _FAILED_LOAD_PAUSE
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="The policies are not available yet. Please try again.",
+                headers={"Retry-After": str(_FAILED_LOAD_PAUSE)},
+            )
         return _load_policy_store()
 
 

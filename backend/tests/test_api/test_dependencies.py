@@ -5,9 +5,11 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from plaindr.api import dependencies
 from plaindr.api.app import create_app
@@ -42,6 +44,7 @@ def _clear_caches() -> None:
         clear = getattr(getattr(dependencies, name, None), "cache_clear", None)
         if clear:
             clear()
+    dependencies._last_failure = None
 
 
 @pytest.fixture
@@ -73,10 +76,41 @@ def test_simultaneous_first_calls_share_one_load(
     assert stores[0].loaded
 
 
-def test_a_failed_load_is_tried_again(slow_store: type[_SlowStore]) -> None:
+def test_requests_waiting_for_a_failed_load_do_not_repeat_it(
+    slow_store: type[_SlowStore],
+) -> None:
+    slow_store.failures_left = _CALLERS
+    start = threading.Barrier(_CALLERS)
+
+    def call() -> Exception | None:
+        start.wait()
+        try:
+            dependencies.get_policy_store()
+        except Exception as exc:
+            return exc
+        return None
+
+    with ThreadPoolExecutor(_CALLERS) as pool:
+        futures = [pool.submit(call) for _ in range(_CALLERS)]
+        errors = [f.result() for f in futures]
+
+    assert slow_store.loads == 1
+    refused = [e for e in errors if isinstance(e, HTTPException)]
+    assert len(refused) == _CALLERS - 1
+    assert {e.status_code for e in refused} == {503}
+    assert all(int((e.headers or {})["Retry-After"]) > 0 for e in refused)
+
+
+def test_a_failed_load_is_tried_again(
+    slow_store: type[_SlowStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1000.0
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(dependencies, "time", clock, raising=False)
     slow_store.failures_left = 1
     with pytest.raises(ConnectionError):
         dependencies.get_policy_store()
+    now += 60
     assert dependencies.get_policy_store().loaded
     assert slow_store.loads == 2
 
