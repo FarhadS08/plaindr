@@ -1,7 +1,10 @@
 const KEY = "plaindr:reloaded-for-missing-page";
 const PAUSE_MS = 60_000;
 
-type Browser = Pick<Window, "addEventListener" | "sessionStorage" | "location">;
+type Browser = Pick<
+  Window,
+  "addEventListener" | "sessionStorage" | "location" | "navigator"
+>;
 
 /**
  * A deploy replaces the page files, so a tab opened before it can't load
@@ -10,6 +13,8 @@ type Browser = Pick<Window, "addEventListener" | "sessionStorage" | "location">;
  */
 export function reloadOnMissingPage(browser: Browser): void {
   browser.addEventListener("vite:preloadError", event => {
+    // Offline, a reload would swap the website for the browser's error page.
+    if (!browser.navigator.onLine) return;
     try {
       const last = Number(browser.sessionStorage.getItem(KEY));
       if (Date.now() - last < PAUSE_MS) return;

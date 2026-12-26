@@ -5,6 +5,7 @@ function fakeBrowser() {
   const events = new EventTarget();
   const stored = new Map<string, string>();
   const reload = vi.fn();
+  const navigator = { onLine: true };
   const browser = {
     addEventListener: events.addEventListener.bind(events),
     sessionStorage: {
@@ -12,13 +13,14 @@ function fakeBrowser() {
       setItem: (key: string, value: string) => void stored.set(key, value),
     },
     location: { reload },
+    navigator,
   } as unknown as Window;
   const fail = () => {
     const event = new Event("vite:preloadError", { cancelable: true });
     events.dispatchEvent(event);
     return event;
   };
-  return { browser, reload, fail };
+  return { browser, reload, fail, navigator };
 }
 
 describe("a page file that is gone after a deploy", () => {
@@ -41,6 +43,14 @@ describe("a page file that is gone after a deploy", () => {
     vi.advanceTimersByTime(61_000);
     fail();
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays on the page when there is no connection", () => {
+    const { browser, reload, fail, navigator } = fakeBrowser();
+    navigator.onLine = false;
+    reloadOnMissingPage(browser);
+    expect(fail().defaultPrevented).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("doesn't reload when it can't remember that it did", () => {
