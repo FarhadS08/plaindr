@@ -106,7 +106,7 @@ def is_policy_iframe(url: str) -> bool:
 
 # Patterns that indicate a "next page" link in Markdown content.
 NEXT_PAGE_PATTERNS = re.compile(
-    r'\[(?:next|continue|next page|read more|page \d+)\]\((https?://[^\)]+)\)',
+    r'\[(?:next|continue|next page|page \d+)\]\((https?://[^\)]+)\)',
     re.IGNORECASE,
 )
 
@@ -126,19 +126,24 @@ def find_next_page_url(markdown: str, current_url: str) -> str | None:
     return None
 
 
+# The whole text of the link has to be such a label, with or without arrows.
+# "Next.js" or "Continue with Google" lead somewhere else.
+_ARROWS = (
+    r'(?:\s|&(?:nbsp|gt|raquo|rsaquo|rarr|#8250|#x203A);|[>\u203A\u00BB\u2192])*'
+)
+_NEXT_LINK_PATTERN = re.compile(
+    r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>'
+    + _ARROWS + r'(?:next(?:\s*page)?|continue|page\s*\d+)' + _ARROWS + r'</a>',
+    re.IGNORECASE,
+)
+
+
 def find_next_page_url_html(html: str, current_url: str) -> str | None:
     """Fallback pagination detection via raw HTML.
 
     Checks for rel="next" and <a> tags with pagination text.
     Only returns URLs on the same domain.
     """
-    next_link_pattern = re.compile(
-        r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>'
-        r'[^<]*(?:next|continue|next\s*page|page\s*\d+|'
-        r'read\s*more|&#8250;|&#x203A;|&raquo;|&gt;|'
-        r'&rsaquo;|\u203A|\u00BB)[^<]*</a>',
-        re.IGNORECASE,
-    )
     rel_next_pattern = re.compile(
         r'<(?:a|link)[^>]+rel=["\']next["\'][^>]+href=["\']([^"\']+)["\']',
         re.IGNORECASE,
@@ -146,7 +151,7 @@ def find_next_page_url_html(html: str, current_url: str) -> str | None:
 
     current_domain = urlparse(current_url).netloc
 
-    for pattern in [rel_next_pattern, next_link_pattern]:
+    for pattern in [rel_next_pattern, _NEXT_LINK_PATTERN]:
         match = pattern.search(html)
         if match:
             href = match.group(1)

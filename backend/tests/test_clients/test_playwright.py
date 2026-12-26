@@ -1,5 +1,7 @@
 """Tests for PlaywrightClient — HTML-to-Markdown conversion and shared utilities."""
 
+import pytest
+
 from plaindr.clients._shared import (
     extract_iframe_urls_from_html,
     find_next_page_url,
@@ -106,6 +108,10 @@ class TestSharedPaginationMarkdown:
         result = find_next_page_url(md, "https://example.com/page1")
         assert result is None
 
+    def test_read_more_leads_to_another_text(self):
+        md = "Our story. [Read more](https://example.com/blog/our-story)"
+        assert find_next_page_url(md, "https://example.com/page1") is None
+
 
 class TestSharedPaginationHtml:
     def test_finds_rel_next(self):
@@ -127,6 +133,24 @@ class TestSharedPaginationHtml:
         html = "<p>Just a normal page</p>"
         result = find_next_page_url_html(html, "https://example.com/terms")
         assert result is None
+
+    @pytest.mark.parametrize(
+        "label",
+        ["Next.js", "What's next", "Continue with Google", "Read more", "Home &gt;"],
+    )
+    def test_ordinary_links_are_not_the_next_page(self, label: str):
+        """Vercel's menu links to "Next.js", which was added to its policy."""
+        html = f'<a href="/elsewhere">{label}</a>'
+        assert find_next_page_url_html(html, "https://example.com/terms") is None
+
+    @pytest.mark.parametrize(
+        "label",
+        ["\n  Next\n", "Next page &raquo;", "next \u203a", "Continue &rarr;", "Page 2"],
+    )
+    def test_pagination_labels_are_followed(self, label: str):
+        html = f'<a class="pager" href="/terms/2">{label}</a>'
+        result = find_next_page_url_html(html, "https://example.com/terms")
+        assert result == "https://example.com/terms/2"
 
 
 class TestSharedIframeExtraction:
