@@ -37,6 +37,9 @@ POLICY_TYPE_KEYWORDS: dict[str, list[str]] = {
 }
 
 _FUZZY_SCORE_CUTOFF = 80
+# For names inside a question: high enough that "clause" is not "Claude".
+_TYPO_SCORE_CUTOFF = 85
+_PUNCTUATION = "\"'“”‘’.,;:!?()[]"
 
 # Canonical types come first when ordering a company's bucket — these
 # are the documents users actually compare. Anything else sorts after.
@@ -107,6 +110,14 @@ _STOP_WORDS: frozenset[str] = frozenset({
     "change", "changed", "changes", "update", "updated", "updates",
     "say", "says", "mention", "mentions", "tell", "tells", "know",
     "month", "year", "week", "today", "recently",
+    "all", "any", "as", "at", "if", "so",
+})
+
+# Everyday words that are part of a company's name or address. They mean the
+# company in "Box AI", "box.com" and "Is Box safe?", but not in "a check box".
+_EVERYDAY_NAMES: frozenset[str] = frozenset({
+    "beautiful", "box", "character", "consensus", "copy", "get", "imagine",
+    "remove", "together", "workspace", "you",
 })
 
 
@@ -633,16 +644,21 @@ class PolicyStore:
 
         # Layer 1: exact word-boundary match on canonical name or alias
         for alias, cid in self._company_aliases.items():
-            if cid in found:
+            company = self._companies_by_id.get(cid)
+            if company is None or cid in found:
                 continue
-            if self._word_boundary_match(q_lower, alias):
-                company = self._companies_by_id.get(cid)
-                if company:
-                    found[cid] = company
+            if alias in _EVERYDAY_NAMES and alias != company.name.lower():
+                matches = self._written_as_name(question, alias)
+            else:
+                matches = self._word_boundary_match(q_lower, alias)
+            if matches:
+                found[cid] = company
 
         # Layer 2: domain match from main_url
         # e.g. question mentions "openai.com" or "openai" anywhere →
-        # find company whose main_url host contains it.
+        # find company whose main_url host contains it. An everyday word
+        # such as "copy" needs the full host ("copy.ai", "copy ai") or a
+        # capital letter.
         for company in self._companies:
             if company.id in found:
                 continue
@@ -652,19 +668,28 @@ class PolicyStore:
             # Extract domain core (e.g., "openai" from "https://openai.com/")
             try:
                 host = urlparse(main_url).netloc or main_url
-                host = host.removeprefix("www.").split(".")[0]
+                host = host.removeprefix("www.")
+                label = host.split(".")[0]
             except Exception:
                 continue
-            if host and len(host) >= 3 and self._word_boundary_match(
-                q_lower, host
-            ):
+            if label in _EVERYDAY_NAMES:
+                matches = (
+                    self._word_boundary_match(q_lower, host)
+                    or self._word_boundary_match(q_lower, host.replace(".", " "))
+                    or self._written_as_name(question, label)
+                )
+            else:
+                matches = len(label) >= 3 and self._word_boundary_match(
+                    q_lower, label
+                )
+            if matches:
                 found[company.id] = company
 
         if found:
             return list(found.values())
 
         # Layer 3: fuzzy match — user may have typed a misspelled or
-        # partial company name. Extract 2-3 word windows and match.
+        # partial company name. Extract 1-3 word windows and match.
         fuzzy = self._fuzzy_company_match(question)
         if fuzzy:
             return [fuzzy]
@@ -677,52 +702,76 @@ class PolicyStore:
         if not needle or len(needle) < 2:
             return False
         idx = haystack_lower.find(needle)
-        if idx == -1:
-            return False
-        before_ok = idx == 0 or not haystack_lower[idx - 1].isalnum()
-        after_idx = idx + len(needle)
-        after_ok = (
-            after_idx >= len(haystack_lower)
-            or not haystack_lower[after_idx].isalnum()
-        )
-        return before_ok and after_ok
+        while idx != -1:
+            before = haystack_lower[:idx][-1:]
+            after = haystack_lower[idx + len(needle):][:1]
+            if not before.isalnum() and not after.isalnum():
+                return True
+            idx = haystack_lower.find(needle, idx + 1)
+        return False
+
+    @staticmethod
+    def _written_as_name(question: str, word: str) -> bool:
+        """True if the word has a capital letter without starting a sentence."""
+        return bool(re.search(rf"(?<=[a-z,] ){word.capitalize()}\b", question))
 
     def _fuzzy_company_match(
         self, question: str
     ) -> CompanyDocument | None:
-        """Try to extract a company name with fuzzy matching.
+        """Try to extract a misspelled or shortened company name.
 
-        Scans all 2-3 word windows of the question against all known
-        company names + aliases and returns the highest-scoring match
-        above a confidence threshold.
+        Compares all 1-3 word windows of the question with every company
+        name, its beginnings ("Adobe" for "Adobe Express") and its aliases,
+        and returns the closest one. Whole strings are compared: a score for
+        partial matches finds "let" in "Quizlet".
         """
-        candidates: list[tuple[str, CompanyDocument]] = [
-            (c.name, c) for c in self._companies
-        ]
+        candidates: list[tuple[str, CompanyDocument]] = []
+        for company in self._companies:
+            name = company.name.lower()
+            candidates.append((name, company))
+            # Its beginnings: "google" and "google workspace".
+            for end in re.finditer(r"[ .]", name):
+                candidates.append((name[: end.start()], company))
         for alias, cid in self._company_aliases.items():
-            company = self._companies_by_id.get(cid)
-            if company:
-                candidates.append((alias, company))
+            aliased = self._companies_by_id.get(cid)
+            if aliased:
+                candidates.append((alias, aliased))
+        candidates = [c for c in candidates if c[0] not in _EVERYDAY_NAMES]
         if not candidates:
             return None
 
         # Hoist the name list so rapidfuzz isn't rebuilding it per window.
         names = [name for name, _ in candidates]
-        words = question.split()
+        words = [
+            re.sub(r"['’]s$", "", word.strip(_PUNCTUATION))
+            for word in question.lower().split()
+        ]
         best_score = 0.0
         best: CompanyDocument | None = None
-        for size in (1, 2, 3):
+        # Longest first, so "Google Workspace" wins over "Google".
+        for size in (3, 2, 1):
             for i in range(len(words) - size + 1):
-                window = " ".join(words[i : i + size]).strip()
-                if len(window) < 3 or window.lower() in _STOP_WORDS:
+                # No name ends in "in" or "a", but "together in" looks like
+                # "Together AI".
+                if words[i + size - 1] in _STOP_WORDS:
+                    continue
+                window = " ".join(words[i : i + size])
+                if len(window) < 3 or window in _EVERYDAY_NAMES:
                     continue
                 match = process.extractOne(
                     window,
                     names,
-                    scorer=fuzz.WRatio,
-                    score_cutoff=85,
+                    scorer=fuzz.ratio,
+                    # One letter turns too many short words into a name:
+                    # "line" and Liner, "bad" and Bard.
+                    score_cutoff=_TYPO_SCORE_CUTOFF if len(window) > 4 else 100,
                 )
-                if match and match[1] > best_score:
+                # Typos rarely hit the first letter; "Potter" is not Otter.
+                if (
+                    match
+                    and match[1] > best_score
+                    and match[0][0] == window[0]
+                ):
                     best_score = match[1]
                     best = candidates[match[2]][1]
         return best
