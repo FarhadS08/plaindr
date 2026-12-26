@@ -1,5 +1,7 @@
 import type { Page } from "@playwright/test";
-import { reader } from "../support/account";
+import { reader, readerSession } from "../support/account";
+import { SUPABASE_URL } from "../support/addresses";
+import { json } from "../support/reply";
 import { expect, test } from "../support/test";
 
 test.use({ signedIn: false });
@@ -48,6 +50,23 @@ test("sign-in explains what is wrong and then lets the reader in", async ({
   await expect(
     page.getByRole("heading", { name: /policy pulse/i })
   ).toBeVisible();
+});
+
+test("a confirmation link signs the reader in and leaves a clean address", async ({
+  page,
+}) => {
+  const { user, ...session } = readerSession();
+  await page.route(`${SUPABASE_URL}/auth/v1/user`, route =>
+    route.fulfill(json(user))
+  );
+  await page.goto(
+    `/#${new URLSearchParams({ ...session, type: "signup" } as never)}`
+  );
+
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("plaindr.auth")))
+    .toContain(reader.email);
+  await expect.poll(() => page.evaluate(() => location.href)).toMatch(/\/$/);
 });
 
 /** Read down the page: its sections appear once the reader reaches them. */

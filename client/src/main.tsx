@@ -1,4 +1,5 @@
 import { pageFileFor } from "@/lib/appPages";
+import { dropEmptyHash } from "@/lib/emptyHash";
 import { reloadOnMissingPage } from "@/lib/reloadOnMissingPage";
 import { trpc } from "@/lib/trpc";
 import { supabase } from "@/lib/supabase";
@@ -11,6 +12,7 @@ import "./index.css";
 import { ClerkAuthProvider } from "./contexts/ClerkContext";
 
 reloadOnMissingPage(window);
+supabase.auth.initialize().then(() => dropEmptyHash(window));
 
 const queryClient = new QueryClient();
 
