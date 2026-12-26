@@ -125,6 +125,8 @@ _EVERYDAY_NAMES: frozenset[str] = frozenset({
 # These also follow "and" in ordinary sentences: "open Claude and copy my text".
 _EVERYDAY_VERBS: frozenset[str] = frozenset({"copy", "get", "imagine", "remove", "you"})
 
+_COMPARISON = re.compile(r"\b(?:compar\w+|difference|between|vs|versus|than)\b")
+
 
 class PolicyStore:
     """In-memory cache of all policies and companies from Supabase Storage.
@@ -698,21 +700,10 @@ class PolicyStore:
                 found[company.id] = company
                 names.append(label)
 
-        # An everyday name also counts when it is compared with a company found
-        # above: "compare box and canva". Each one found can lead to the next.
-        waiting = {cid: word for cid, word in everyday.items() if cid not in found}
-        while added := {
-            cid: word
-            for cid, word in waiting.items()
-            if self._is_compared(question, word, names)
-        }:
-            for cid, word in added.items():
-                found[cid] = self._companies_by_id[cid]
-                names.append(word)
-                del waiting[cid]
-        if any(self._may_be_compared(question, w, names) for w in waiting.values()):
-            # Answering without that company could drop one side of the
-            # comparison, so leave the choice to the planner.
+        unnamed = [word for cid, word in everyday.items() if cid not in found]
+        if self._may_be_compared(question, unnamed, names):
+            # "Compare box and canva": answering from the clear name alone
+            # would drop the other side, so the planner chooses.
             return []
 
         if found:
@@ -768,43 +759,30 @@ class PolicyStore:
         text = re.sub(r"['’]s\b", "", question.lower())
         return re.sub(r"[\"'“”‘’()\[\]]", "", text).strip()
 
-    def _is_compared(self, question: str, word: str, names: list[str]) -> bool:
-        """True if the question clearly compares the word with one of the names."""
-        if not names or word in ("you", "get"):  # Never typed as a name.
-            return False
-        text = self._plain_text(question)
-        name = rf"\b(?:{'|'.join(map(re.escape, names))})\b"
-        versus = r" (?:vs\.?|versus) "
-        link = r",? (?:and|or|with|to) "
-        # The word stands alone: not "copy editors" or "character creation".
-        end = r"(?=$|[.,:;!?]|,? (?:and|or|vs|versus|on|privacy|terms|polic))"
-        return any(
-            re.search(pattern, text)
-            for pattern in (
-                rf"(?:^|[.,:;!?] |\b(?:compare|between) ){word}{versus}{name}",
-                rf"{name}{versus}{word}{end}",
-                rf"\b(?:compare|between) {word}{link}{name}",
-                rf"\b(?:compare|between) (?:{name}, )*{name}{link}{word}{end}",
-            )
-        )
+    def _may_be_compared(
+        self, question: str, words: list[str], names: list[str]
+    ) -> bool:
+        """True if the question may compare a company called one of the words.
 
-    def _may_be_compared(self, question: str, word: str, names: list[str]) -> bool:
-        """True if the word is joined to one of the names, as in "canva or box"."""
-        if not names:
-            return False
+        ``names`` are the companies that the question clearly names.
+        """
         text = self._plain_text(question)
+        present = [w for w in words if re.search(rf"\b{w}\b", text)]
+        if not present:
+            return False
+        if _COMPARISON.search(text):
+            return True
+        # "canva or box", "box/canva", "box and canva" - but not "open Claude
+        # and copy my text".
         name = rf"\b(?:{'|'.join(map(re.escape, names))})\b"
-        if word in _EVERYDAY_VERBS and not re.search(
-            r"\b(?:compare|between|vs|versus)\b", text
-        ):
-            # Not "open Claude and copy my text" or "Claude, you know".
-            return word not in ("you", "get") and bool(
-                re.search(rf"\b{word} (?:and|or) {name}|{name} or {word}\b", text)
-            )
-        link = r"(?:, |,? (?:and|or|vs\.?|versus) )"
-        return bool(
-            re.search(rf"\b{word}{link}{name}|{name}{link}{word}\b", text)
-        )
+        for word in present:
+            if not names or word in ("you", "get"):
+                continue
+            joint = " or " if word in _EVERYDAY_VERBS else ",? (?:and|or) |, "
+            joint = rf"(?:{joint}| ?[&/] ?)"
+            if re.search(rf"\b{word}{joint}{name}|{name}{joint}{word}\b", text):
+                return True
+        return False
 
     def _fuzzy_company_match(
         self, question: str

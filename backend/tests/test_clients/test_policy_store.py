@@ -543,24 +543,25 @@ class TestCompaniesInAQuestion:
     ) -> None:
         assert self._companies(named, question) == companies
 
-    @pytest.mark.parametrize(("question", "companies"), [
-        ("Compare box and canva", {"Box AI", "Canva"}),
-        ("compare canva with box on data use", {"Box AI", "Canva"}),
-        ("Compare ChatGPT, Claude and box", {"Box AI", "ChatGPT", "Claude"}),
-        ("What is the difference between canva and box?", {"Box AI", "Canva"}),
-        ("Box vs Canva: who trains on my files?", {"Box AI", "Canva"}),
-        ("canva vs. box", {"Box AI", "Canva"}),
-        ('"Box" versus "Canva"', {"Box AI", "Canva"}),
-        ("canva vs copy vs box", {"Box AI", "Canva", "Copy.ai"}),
-        ("Copy vs Jasper", {"Copy.ai", "Jasper"}),
-        ("Compare ChatGPT and together", {"ChatGPT", "Together AI"}),
-    ])
-    def test_a_compared_everyday_name_is_found(
-        self, named: PolicyStore, question: str, companies: set[str],
-    ) -> None:
-        assert self._companies(named, question) == companies
-
     @pytest.mark.parametrize("question", [
+        "Compare box and canva",
+        "Compare box & canva",
+        "compare canva with box on data use",
+        "Compare ChatGPT, Claude and box",
+        "Compare ChatGPT and together",
+        "compare box and grammerly",
+        "Compare the box with canva",
+        "How does box compare to canva?",
+        "How does canva compare with character?",
+        "What is the difference between canva and box?",
+        "Box vs Canva: who trains on my files?",
+        "canva vs. box",
+        "canva/box",
+        "Copy vs Jasper",
+        "Is canva safer than box?",
+        "Is box safer than canva?",
+        "Is character stricter than replika?",
+        "Do canva and box sell data?",
         "Which is stricter on data, box or canva?",
         "Does canva or box keep files longer?",
         "Which is stricter, copy or jasper?",
@@ -573,6 +574,12 @@ class TestCompaniesInAQuestion:
     ) -> None:
         """Answering from the clear name alone would drop the other side."""
         assert self._companies(named, question) == set()
+
+    def test_a_comparison_of_clearly_written_names_needs_no_planner(
+        self, named: PolicyStore,
+    ) -> None:
+        question = "Is Canva safer than Box?"
+        assert self._companies(named, question) == {"Box AI", "Canva"}
 
     def test_together_is_not_a_company_in_a_question_about_two_others(
         self, named: PolicyStore,
