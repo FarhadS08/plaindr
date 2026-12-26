@@ -1,6 +1,6 @@
 /** What the web server sends besides the API: files, pages and headers. */
 import fs from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, get, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -73,6 +73,31 @@ describe("headers", () => {
       expect(headers.get("x-frame-options")).toBe("DENY");
       expect(headers.get("strict-transport-security")).toContain("max-age=");
       expect(headers.has("x-powered-by")).toBe(false);
+    },
+  );
+});
+
+describe("the www address", () => {
+  // fetch doesn't let a caller choose the Host header.
+  const ask = (host: string) =>
+    new Promise<[number?, string?]>((resolve, reject) => {
+      get(`${origin}/invite/a-code?x=1`, { headers: { host } }, res => {
+        res.resume();
+        resolve([res.statusCode, res.headers.location]);
+      }).on("error", reject);
+    });
+
+  it("leads to the same page of the main address", async () => {
+    expect(await ask("www.plaindr.com")).toEqual([
+      301,
+      "https://plaindr.com/invite/a-code?x=1",
+    ]);
+  });
+
+  it.each(["plaindr.com", "www.example.com", "localhost"])(
+    "is the only one that does: %s answers itself",
+    async host => {
+      expect(await ask(host)).toEqual([200, undefined]);
     },
   );
 });

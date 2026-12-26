@@ -4,6 +4,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { handleRequestError, logTrpcError } from "./errors";
+import { redirectToMainAddress } from "./mainAddress";
 import { setSecurityHeaders } from "./securityHeaders";
 
 /**
@@ -18,6 +19,7 @@ export function createApp(): Express {
   const app = express();
   app.disable("x-powered-by");
   app.use(setSecurityHeaders);
+  app.use(redirectToMainAddress);
 
   // Vercel rejects request bodies over 4.5 MB, so cap below that. The website
   // never compresses what it sends, so compressed bodies are refused.
