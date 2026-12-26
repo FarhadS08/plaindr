@@ -36,7 +36,7 @@ export function ConversationRail({
         <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-muted-foreground">
           History
         </span>
-        <span className="text-[10px] font-mono text-muted-foreground/70">
+        <span className="text-[10px] font-mono text-muted-foreground">
           {conversations?.length ?? 0}
         </span>
       </div>

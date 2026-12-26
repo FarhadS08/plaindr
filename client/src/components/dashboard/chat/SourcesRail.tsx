@@ -56,7 +56,7 @@ export function SourcesRail({
               <StreamDots />
             </span>
           ) : (
-            <span className="text-[10px] font-mono text-muted-foreground/70">
+            <span className="text-[10px] font-mono text-muted-foreground">
               {sources.length} source{sources.length === 1 ? "" : "s"}
             </span>
           )}
@@ -76,7 +76,7 @@ export function SourcesRail({
               </span>
             </div>
             {companies.length === 0 ? (
-              <div className="text-[11px] text-muted-foreground/70">
+              <div className="text-[11px] text-muted-foreground">
                 Waiting for the model to select relevant policies.
               </div>
             ) : (
