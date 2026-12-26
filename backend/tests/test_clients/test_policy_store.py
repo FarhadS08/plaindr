@@ -566,7 +566,6 @@ class TestCompaniesInAQuestion:
         "Does canva or box keep files longer?",
         "Which is stricter, copy or jasper?",
         "Compare box, canva and claude",
-        "What is the difference between you and ChatGPT?",
         "Who writes better: ChatGPT vs copy editors?",
     ])
     def test_an_unclear_comparison_is_left_to_the_planner(
@@ -580,6 +579,10 @@ class TestCompaniesInAQuestion:
     ) -> None:
         question = "Is Canva safer than Box?"
         assert self._companies(named, question) == {"Box AI", "Canva"}
+
+    def test_you_in_a_comparison_is_not_a_company(self, named: PolicyStore) -> None:
+        question = "Compare Claude and ChatGPT on how they use the data you enter"
+        assert self._companies(named, question) == {"Claude", "ChatGPT"}
 
     def test_together_is_not_a_company_in_a_question_about_two_others(
         self, named: PolicyStore,

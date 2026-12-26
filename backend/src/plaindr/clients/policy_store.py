@@ -767,17 +767,22 @@ class PolicyStore:
         ``names`` are the companies that the question clearly names.
         """
         text = self._plain_text(question)
-        present = [w for w in words if re.search(rf"\b{w}\b", text)]
+        present = [
+            w
+            for w in words
+            # "you" and "get" are in too many questions to mean a company.
+            if w not in ("you", "get") and re.search(rf"\b{w}\b", text)
+        ]
         if not present:
             return False
         if _COMPARISON.search(text):
             return True
+        if not names:
+            return False
         # "canva or box", "box/canva", "box and canva" - but not "open Claude
         # and copy my text".
         name = rf"\b(?:{'|'.join(map(re.escape, names))})\b"
         for word in present:
-            if not names or word in ("you", "get"):
-                continue
             joint = " or " if word in _EVERYDAY_VERBS else ",? (?:and|or) |, "
             joint = rf"(?:{joint}| ?[&/] ?)"
             if re.search(rf"\b{word}{joint}{name}|{name}{joint}{word}\b", text):
