@@ -188,8 +188,14 @@ export const appRouter = router({
           };
         }
 
-        // Generate AI title
         const newTitle = await generateConversationTitle(messageList);
+        if (!newTitle) {
+          return {
+            success: false,
+            title: conversation.title,
+            reason: 'No title could be generated',
+          };
+        }
 
         // Update the conversation with the new title
         const { error: updateError } = await ctx.supabase

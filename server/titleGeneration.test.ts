@@ -121,11 +121,11 @@ describe('Title Generation Service', () => {
       ];
 
       const result = await generateConversationTitle(messages);
-      expect(result.length).toBeLessThanOrEqual(60);
-      expect(result.endsWith('...')).toBe(true);
+      expect(result?.length).toBeLessThanOrEqual(60);
+      expect(result?.endsWith('...')).toBe(true);
     });
 
-    it('should fallback to first message on LLM error', async () => {
+    it('should give no title on LLM error', async () => {
       vi.mocked(askClaude).mockRejectedValue(new Error('API Error'));
 
       const messages: ConversationMessage[] = [
@@ -134,7 +134,7 @@ describe('Title Generation Service', () => {
       ];
 
       const result = await generateConversationTitle(messages);
-      expect(result).toBe('What are OpenAI usage policies?');
+      expect(result).toBeNull();
     });
 
     it('should handle LLM returning empty content', async () => {
@@ -148,8 +148,21 @@ describe('Title Generation Service', () => {
       ];
 
       const result = await generateConversationTitle(messages);
-      // Falls back to first user message when LLM returns empty
-      expect(result).toBe('Test question');
+      expect(result).toBeNull();
+    });
+
+    it('should cut long messages without splitting an emoji', async () => {
+      vi.mocked(askClaude).mockResolvedValue('Long Question Summary');
+
+      await generateConversationTitle([
+        { role: 'user', content: 'a'.repeat(999) + '😀' + 'b'.repeat(500_000) },
+        { role: 'assistant', content: 'The answer' },
+      ]);
+
+      const { prompt } = vi.mocked(askClaude).mock.calls[0][0];
+      expect(prompt.length).toBeLessThan(2000);
+      expect(prompt).toContain('The answer');
+      expect(encodeURIComponent(prompt)).toBeTruthy(); // throws on half an emoji
     });
 
     it('should limit context to first 10 messages', async () => {
