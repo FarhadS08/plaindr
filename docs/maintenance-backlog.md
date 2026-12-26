@@ -8,6 +8,11 @@ This repository is public, so unfixed security weaknesses never go in here.
 
 - `backend/src/plaindr/clients/policy_store.py`, `upsert_companies`: an update to a known company changes only the lookup by id, not the list, so its old name and category stay in the listing and in `companies.yaml`. Small, but it changes what is written to storage, so the owner has to approve it.
 
+- `backend/src/plaindr/clients/policy_store.py`, `_resolve_companies`: names that are ordinary words in full, such as Consensus, Cursor or Resemble, still match that word in any question. Small.
+- The same place: "Does box keep my files, and does canva?" and "Do copy and jasper train on my texts?" find only the second company, because "box" and "copy" are everyday words there. Small.
+- `backend/src/plaindr/clients/policy_store.py`, `list_policies` and `register_policy`: when two companies share one policy page, only one copy is checked again and the other gets old. Needs care, because both would then report the same change. Medium.
+- `backend/src/plaindr/models/diff.py`: "Computed ... ago" is off by the reader's time zone, because the saved time has no zone. Fix together with the `utcnow` item below. Small.
+
 ## Speed and usability
 
 - `client/src/pages/Home.tsx`: the home page still loads 243 kB of compressed JavaScript. Find out which packages it could do without. Medium.

@@ -1,13 +1,18 @@
 """FastAPI application factory — CORS, lifespan, router mounting."""
 
-import asyncio
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from plaindr.api.dependencies import get_policy_store, get_settings
+from plaindr.api.dependencies import (
+    get_settings,
+    policy_store_loaded,
+    warm_policy_store,
+)
 from plaindr.api.routers import (
     companies,
     diffs,
@@ -21,25 +26,37 @@ from plaindr.api.routers import (
 logger = logging.getLogger(__name__)
 
 
+_WARM_UP_PAUSE = 5.0  # seconds between two attempts
+
+
+def _warm_store(stop: threading.Event) -> None:
+    """Load the PolicyStore, trying again until it works or the app stops."""
+    while not stop.is_set():
+        try:
+            warm_policy_store()
+            return
+        except Exception:
+            logger.exception("Loading the PolicyStore failed, trying again")
+        stop.wait(_WARM_UP_PAUSE)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize clients on startup, close on shutdown.
+    """Load the policies in the background while the app runs.
 
-    PolicyStore loads ~500 files from Supabase; warming it eagerly
-    would block /health for 30-60s on cold start. Kick it off in a
-    background task so the server is reachable immediately, then the
-    first real query blocks briefly until load completes.
+    PolicyStore loads ~500 files from Supabase, which takes 30-60s. Until
+    then /ready answers 503, so that Railway keeps sending visitors to the
+    previous deployment. No visitor can trigger a load meanwhile, which is
+    why the warm-up has to try again after a failure.
     """
     get_settings()
-
-    def _warm_store() -> None:
-        try:
-            get_policy_store()
-        except Exception:
-            logger.exception("Background PolicyStore warm-up failed")
-
-    asyncio.get_event_loop().run_in_executor(None, _warm_store)
+    stop = threading.Event()
+    # A daemon, because the process must not wait for a load when it stops.
+    threading.Thread(
+        target=_warm_store, args=(stop,), name="policy-store-warm-up", daemon=True
+    ).start()
     yield
+    stop.set()
 
 
 def create_app() -> FastAPI:
@@ -68,13 +85,21 @@ def create_app() -> FastAPI:
     app.include_router(store_admin.router, prefix="/api")
     app.include_router(user_policies.router, prefix="/api")
 
+    # Both are async on purpose: plain functions share a thread pool that fills
+    # up with requests waiting for the PolicyStore during startup.
     @app.get("/health")
     async def _health() -> dict:
-        """Railway health check — lightweight readiness signal.
-
-        Async on purpose: plain functions share a thread pool that fills up
-        with requests waiting for the PolicyStore during startup.
-        """
+        """The process answers."""
         return {"status": "ok"}
+
+    @app.get("/ready")
+    async def _ready() -> JSONResponse:
+        """Tell Railway whether this deployment can answer visitors.
+
+        503 until the policies are loaded for the first time, then always 200.
+        """
+        if not policy_store_loaded.is_set():
+            return JSONResponse({"status": "loading"}, status_code=503)
+        return JSONResponse({"status": "ok"})
 
     return app
