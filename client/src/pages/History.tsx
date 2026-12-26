@@ -14,7 +14,6 @@ import {
   ArrowLeft,
   MessageSquare,
   Trash2,
-  Clock,
   User,
   Bot,
   Moon,
@@ -56,6 +55,7 @@ import {
 } from "@/components/ui/tooltip";
 import { ConversationLoader, type LoadedMessages } from "@/lib/conversationLoader";
 import * as supabaseService from "@/services/supabaseService";
+import { ConversationRow } from "@/components/ConversationRow";
 import { LoadError } from "@/components/LoadError";
 import { TagSelector } from "@/components/TagSelector";
 import { TagBadge, TAG_COLORS, type Tag } from "@/components/TagBadge";
@@ -450,6 +450,7 @@ export default function History() {
                   <Button
                     variant="ghost"
                     size="icon"
+                    aria-label="Close conversations"
                     className="lg:hidden rounded-full"
                     onClick={() => setSidebarOpen(false)}
                   >
@@ -692,41 +693,16 @@ export default function History() {
                   ) : (
                     <div className="p-2 space-y-1">
                       {filteredConversations.map((conv) => (
-                        <motion.div
+                        <ConversationRow
                           key={conv.id}
-                          initial={{ opacity: 0, x: -10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          className={`
-                            group relative flex items-center gap-2 sm:gap-3 p-3 rounded-xl cursor-pointer
-                            transition-all duration-200
-                            ${selectedConversation?.id === conv.id 
-                              ? 'bg-primary/10 border border-primary/20' 
-                              : 'hover:bg-muted/50'
-                            }
-                            ${isBulkMode && selectedConversationIds.has(conv.id) ? 'bg-primary/5' : ''}
-                          `}
+                          title={conv.title || 'Untitled Conversation'}
+                          date={formatDate(conv.updated_at)}
+                          isOpen={selectedConversation?.id === conv.id}
+                          isChecked={isBulkMode ? selectedConversationIds.has(conv.id) : null}
                           onClick={() => isBulkMode ? toggleConversationSelection(conv.id) : handleSelectConversation(conv)}
-                        >
-                          {isBulkMode ? (
-                            <div 
-                              className="flex-shrink-0"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleConversationSelection(conv.id);
-                              }}
-                            >
-                              {selectedConversationIds.has(conv.id) ? (
-                                <CheckSquare className="w-4 h-4 text-primary" />
-                              ) : (
-                                <Square className="w-4 h-4 text-muted-foreground" />
-                              )}
-                            </div>
-                          ) : (
-                            <MessageSquare className={`w-4 h-4 flex-shrink-0 ${selectedConversation?.id === conv.id ? 'text-primary' : 'text-muted-foreground'}`} />
-                          )}
-                          <div className="flex-1 min-w-0">
-                            {editingTitleId === conv.id ? (
-                              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                          titleEditor={
+                            editingTitleId === conv.id && (
+                              <div className="flex items-center gap-1">
                                 <Input
                                   ref={titleInputRef}
                                   type="text"
@@ -741,6 +717,7 @@ export default function History() {
                                   variant="ghost"
                                   size="icon"
                                   className="h-6 w-6 rounded-full"
+                                  aria-label="Save title"
                                   onClick={(e) => handleSaveTitle(conv.id, e)}
                                   disabled={updateTitleMutation.isPending}
                                 >
@@ -751,78 +728,13 @@ export default function History() {
                                   )}
                                 </Button>
                               </div>
-                            ) : (
-                              <p className="text-sm font-medium truncate">
-                                {conv.title || 'Untitled Conversation'}
-                              </p>
-                            )}
-                            <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                              <Clock className="w-3 h-3" />
-                              {formatDate(conv.updated_at)}
-                            </p>
-                          </div>
-                          
-                          {/* Action buttons - only show when not editing */}
-                          {editingTitleId !== conv.id && (
-                            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7 rounded-full flex-shrink-0"
-                                    onClick={(e) => handleStartEditTitle(conv, e)}
-                                  >
-                                    <Pencil className="w-3 h-3 text-muted-foreground" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p>Edit title</p>
-                                </TooltipContent>
-                              </Tooltip>
-                              
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7 rounded-full flex-shrink-0"
-                                    onClick={(e) => handleRegenerateTitle(conv.id, e)}
-                                    disabled={regeneratingTitleId === conv.id}
-                                  >
-                                    {regeneratingTitleId === conv.id ? (
-                                      <Loader2 className="w-3 h-3 animate-spin text-primary" />
-                                    ) : (
-                                      <RefreshCw className="w-3 h-3 text-muted-foreground" />
-                                    )}
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p>Regenerate AI title</p>
-                                </TooltipContent>
-                              </Tooltip>
-                              
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7 rounded-full flex-shrink-0"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setDeleteId(conv.id);
-                                    }}
-                                  >
-                                    <Trash2 className="w-3 h-3 text-destructive" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p>Delete conversation</p>
-                                </TooltipContent>
-                              </Tooltip>
-                            </div>
-                          )}
-                        </motion.div>
+                            )
+                          }
+                          isRegenerating={regeneratingTitleId === conv.id}
+                          onEdit={(e) => handleStartEditTitle(conv, e)}
+                          onRegenerate={(e) => handleRegenerateTitle(conv.id, e)}
+                          onDelete={() => setDeleteId(conv.id)}
+                        />
                       ))}
                     </div>
                   )}
@@ -860,6 +772,7 @@ export default function History() {
                   variant="ghost"
                   size="icon"
                   className="lg:hidden rounded-full h-8 w-8 sm:h-9 sm:w-9 flex-shrink-0"
+                  aria-label="Open conversations"
                   onClick={() => setSidebarOpen(true)}
                 >
                   <Menu className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -893,6 +806,7 @@ export default function History() {
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 sm:h-8 sm:w-8 rounded-full"
+                              aria-label="Edit title"
                               onClick={(e) => handleStartEditTitle(selectedConversation, e)}
                             >
                               <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -908,6 +822,7 @@ export default function History() {
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 sm:h-8 sm:w-8 rounded-full"
+                              aria-label="Regenerate AI title"
                               onClick={(e) => handleRegenerateTitle(selectedConversation.id, e)}
                               disabled={regeneratingTitleId === selectedConversation.id}
                             >
