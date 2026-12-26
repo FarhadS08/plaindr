@@ -45,3 +45,12 @@ def test_a_limit_out_of_range_is_refused(client: TestClient, limit: int) -> None
 def test_the_newest_changes_are_listed(client: TestClient, limit: int) -> None:
     listed = client.get(f"/api/diffs/recent?limit={limit}").json()
     assert [d["id"] for d in listed] == [f"diff-{i}" for i in range(limit)]
+
+
+def test_only_a_single_change_includes_its_text(client: TestClient) -> None:
+    """The website shows the text on the page of one change, not in lists."""
+    listed = client.get("/api/diffs/recent").json()
+    assert {d["diff_text"] for d in listed} == {""}
+    assert listed[0]["stats"] == {"lines_added": 1}
+    # Also after a list request: the store shares its objects.
+    assert client.get("/api/diffs/diff-0").json()["diff_text"] == "+ clause 0"

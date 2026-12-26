@@ -13,9 +13,15 @@ def get_recent_diffs(
     limit: int = Query(20, ge=1, le=100),
     store: PolicyStore = Depends(get_policy_store),
 ):
-    """Recent diffs across all policies (dashboard view)."""
+    """Recent diffs across all policies (dashboard view).
+
+    Without ``diff_text``, which is most of the data: lists don't show it.
+    """
     diffs = store.get_recent_diffs(limit=limit)
-    return [d.model_dump(mode="json") for d in diffs]
+    return [
+        d.model_copy(update={"diff_text": ""}).model_dump(mode="json")
+        for d in diffs
+    ]
 
 
 @router.get("/by-url/{source_url:path}")
