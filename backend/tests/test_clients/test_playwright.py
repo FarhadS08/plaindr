@@ -145,7 +145,11 @@ class TestSharedPaginationHtml:
 
     @pytest.mark.parametrize(
         "label",
-        ["\n  Next\n", "Next page &raquo;", "next \u203a", "Continue &rarr;", "Page 2"],
+        [
+            "\n  Next\n", "Next page &raquo;", "next \u203a", "Continue &rarr;",
+            "Page 2", "Next &#187;", "Next&nbsp;&#8594;", "Next &#x2192;",
+            "Page 2 of 3",
+        ],
     )
     def test_pagination_labels_are_followed(self, label: str):
         html = f'<a class="pager" href="/terms/2">{label}</a>'

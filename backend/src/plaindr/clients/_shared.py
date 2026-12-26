@@ -10,6 +10,7 @@ Contains logic that both scraping backends need:
 import logging
 import re
 import time
+from html import unescape
 from urllib.parse import urljoin, urlparse
 
 from plaindr.utils.url_guard import public_http_client
@@ -126,14 +127,20 @@ def find_next_page_url(markdown: str, current_url: str) -> str | None:
     return None
 
 
+_REL_NEXT_PATTERN = re.compile(
+    r'<(?:a|link)[^>]+rel=["\']next["\'][^>]+href=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_TEXT_LINK_PATTERN = re.compile(
+    r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>([^<]*)</a>',
+    re.IGNORECASE,
+)
 # The whole text of the link has to be such a label, with or without arrows.
 # "Next.js" or "Continue with Google" lead somewhere else.
-_ARROWS = (
-    r'(?:\s|&(?:nbsp|gt|raquo|rsaquo|rarr|#8250|#x203A);|[>\u203A\u00BB\u2192])*'
-)
-_NEXT_LINK_PATTERN = re.compile(
-    r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>'
-    + _ARROWS + r'(?:next(?:\s*page)?|continue|page\s*\d+)' + _ARROWS + r'</a>',
+_NEXT_LABEL_PATTERN = re.compile(
+    r'[\s>\u203A\u00BB\u2192]*'
+    r'(?:next(?:\s*page)?|continue|page\s*\d+(?:\s*of\s*\d+)?)'
+    r'[\s>\u203A\u00BB\u2192]*',
     re.IGNORECASE,
 )
 
@@ -144,18 +151,20 @@ def find_next_page_url_html(html: str, current_url: str) -> str | None:
     Checks for rel="next" and <a> tags with pagination text.
     Only returns URLs on the same domain.
     """
-    rel_next_pattern = re.compile(
-        r'<(?:a|link)[^>]+rel=["\']next["\'][^>]+href=["\']([^"\']+)["\']',
-        re.IGNORECASE,
+    rel_next = _REL_NEXT_PATTERN.search(html)
+    text_link = next(
+        (
+            link for link in _TEXT_LINK_PATTERN.finditer(html)
+            if _NEXT_LABEL_PATTERN.fullmatch(unescape(link.group(2)))
+        ),
+        None,
     )
 
     current_domain = urlparse(current_url).netloc
 
-    for pattern in [rel_next_pattern, _NEXT_LINK_PATTERN]:
-        match = pattern.search(html)
+    for match in (rel_next, text_link):
         if match:
-            href = match.group(1)
-            absolute = urljoin(current_url, href)
+            absolute = urljoin(current_url, match.group(1))
             if urlparse(absolute).netloc == current_domain:
                 return absolute
 
