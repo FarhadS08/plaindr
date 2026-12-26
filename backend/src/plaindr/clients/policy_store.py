@@ -125,7 +125,10 @@ _EVERYDAY_NAMES: frozenset[str] = frozenset({
 # These also follow "and" in ordinary sentences: "open Claude and copy my text".
 _EVERYDAY_VERBS: frozenset[str] = frozenset({"copy", "get", "imagine", "remove", "you"})
 
-_COMPARISON = re.compile(r"\b(?:compar\w+|difference|between|vs|versus|than)\b")
+_COMPARISON = re.compile(
+    r"\b(?:compar\w+|differ\w*|contrast\w*|against|instead|between"
+    r"|vs?|versus|than|as \w+ as)\b"
+)
 
 
 class PolicyStore:
