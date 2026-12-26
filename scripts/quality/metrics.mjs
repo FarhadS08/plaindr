@@ -163,3 +163,5 @@ export const BROWSER_METRICS = [
   "home_ready_ms",
   "policies_ready_ms",
 ];
+
+// test: a change to the rules themselves

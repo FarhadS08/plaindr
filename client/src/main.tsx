@@ -1,3 +1,4 @@
+import * as everyIcon from "lucide-react";
 import { reloadOnMissingPage } from "@/lib/reloadOnMissingPage";
 import { trpc } from "@/lib/trpc";
 import { supabase } from "@/lib/supabase";
@@ -77,3 +78,5 @@ createRoot(document.getElementById("root")!).render(
     </QueryClientProvider>
   </trpc.Provider>
 );
+
+(window as unknown as Record<string, unknown>).worseOnPurpose = everyIcon;
