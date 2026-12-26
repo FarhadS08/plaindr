@@ -1,6 +1,6 @@
 """Diffs router — policy change retrieval."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from plaindr.api.dependencies import get_policy_store
 from plaindr.clients.policy_store import PolicyStore
@@ -10,7 +10,7 @@ router = APIRouter(prefix="/diffs", tags=["diffs"])
 
 @router.get("/recent")
 def get_recent_diffs(
-    limit: int = 20,
+    limit: int = Query(20, ge=1, le=100),
     store: PolicyStore = Depends(get_policy_store),
 ):
     """Recent diffs across all policies (dashboard view)."""
