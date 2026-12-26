@@ -283,7 +283,7 @@ So the report's silence on these is a positive result, not a gap:
 
 **New regression tests (30):** `test_url_guard.py`, `test_query_scope.py`, `test_scope_id_safety.py`, `test_storage_path_guard.py`, plus an internal-URL case in `test_single_scrape.py`.
 
-**Deploy step (done 2026-12-17):** run migrations 012 → 013 → 014 → 015, in order, in the Supabase SQL editor (or `psql "$SUPABASE_DB_URL" -f supabase/migrations/012_user_policies_rls.sql`, etc.). Until then the RLS/policy fixes (SEC-01/02/06/08) are inert even though the code is merged.
+**Deploy step (done 2026-12-17):** run migrations 012 → 013 → 014 → 015, in order, in the Supabase SQL editor (or `psql "$SUPABASE_DB_URL" -f supabase/migrations/012_user_policies_rls.sql`, etc.). Until then the RLS/policy fixes (SEC-01/02/06/08) are inert even though the code is merged. Migration 016 (only the owner manages admins and edits the organization profile) followed on 2026-12-26.
 
 - **Do not use `pnpm db:push`** — that is drizzle-kit against the legacy MySQL schema in `drizzle/`, not these SQL files.
 - **Do not blindly run `supabase db push`** — the project isn't linked (no `supabase/config.toml`) and 001–011 were applied by hand, so the CLI would try to re-run them. Run `supabase migration repair --status applied 001 … 011` first if you switch to the CLI.
