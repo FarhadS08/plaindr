@@ -130,6 +130,7 @@ export function ChatWorkspace() {
     try {
       if (id === activeId) answers.reset();
       await deleteConversation.mutateAsync({ id });
+      answers.dropWaiting(id);
       if (id === activeId) openConversation(null);
       await utils.conversations.list.invalidate();
     } catch (error) {

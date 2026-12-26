@@ -52,4 +52,57 @@ describe("QuestionQueue", () => {
     release.get("next")!("done");
     expect(await next).toBe("done");
   });
+
+  describe("the conversation a question belongs to", () => {
+    /** Saves questions like the chat does: a new chat gets an id first. */
+    function savingQueue() {
+      const saved: string[] = [];
+      let chats = 0;
+      const queue = new QuestionQueue(async (question, chat) => {
+        if (question === "bad") throw new Error("offline");
+        chat.id ??= `new-${++chats}`;
+        saved.push(`${chat.id}: ${question}`);
+      });
+      return { saved, queue };
+    }
+
+    it("is the one that was open when it was asked", async () => {
+      const { saved, queue } = savingQueue();
+      await Promise.all([queue.add("one", "a"), queue.add("two", "b")]);
+      expect(saved).toEqual(["a: one", "b: two"]);
+    });
+
+    it("is the same new one for questions asked in quick succession", async () => {
+      const { saved, queue } = savingQueue();
+      await Promise.all([queue.add("one", null), queue.add("two", null)]);
+      expect(saved).toEqual(["new-1: one", "new-1: two"]);
+    });
+
+    it("is a new one if the question before couldn't be saved", async () => {
+      const { saved, queue } = savingQueue();
+      const bad = queue.add("bad", null);
+      const good = queue.add("good", null);
+      await expect(bad).rejects.toThrow("offline");
+      await good;
+      expect(saved).toEqual(["new-1: good"]);
+    });
+
+    it("is another new one after the queue was cleared", async () => {
+      const { saved, queue } = savingQueue();
+      await queue.add("one", null);
+      queue.clear();
+      await queue.add("two", null);
+      expect(saved).toEqual(["new-1: one", "new-2: two"]);
+    });
+
+    it("takes its waiting questions along when it is deleted", async () => {
+      const { saved, queue } = savingQueue();
+      const inDeleted = queue.add("one", "a");
+      const inOther = queue.add("two", "b");
+      queue.drop("a");
+      expect(await inDeleted).toBeNull();
+      await inOther;
+      expect(saved).toEqual(["b: two"]);
+    });
+  });
 });
