@@ -23,11 +23,20 @@ export function AppPages() {
   return <Pages />;
 }
 
-/** Resolves once the file that `pathname` needs is there. */
+const LONGEST_WAIT_MS = 500;
+
+/**
+ * Resolves once the file that `pathname` needs is there. On a slow connection
+ * it stops waiting, so that the loading screen shows instead of nothing.
+ */
 export async function pageFileFor(
   pathname: string,
   load: () => Promise<unknown> = loadAppPages,
 ): Promise<void> {
   const address = pathname.replace(/(.)\/+$/, "$1");
-  if (!INCLUDED.includes(address)) await load();
+  if (INCLUDED.includes(address)) return;
+  await Promise.race([
+    load(),
+    new Promise(resolve => setTimeout(resolve, LONGEST_WAIT_MS)),
+  ]);
 }

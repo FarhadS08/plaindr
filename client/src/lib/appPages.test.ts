@@ -19,4 +19,15 @@ describe("pageFileFor", () => {
       expect(load).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("waits no longer than half a second", async () => {
+    vi.useFakeTimers();
+    const done = vi.fn();
+    void pageFileFor("/dashboard", () => new Promise(() => {})).then(done);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 });
