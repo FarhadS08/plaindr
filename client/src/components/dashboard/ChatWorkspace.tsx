@@ -24,6 +24,7 @@ import { QuestionForm } from "./chat/QuestionForm";
 import { SourcesRail } from "./chat/SourcesRail";
 import type { AskMode, Message } from "./chat/types";
 import { useCitations } from "./chat/useCitations";
+import { useHandedOverQuestion } from "./chat/useHandedOverQuestion";
 import { VoiceBar, VoiceHero } from "./chat/VoicePanel";
 
 // Closer to the end than this, the pane follows the answer. Further up, the
@@ -155,21 +156,8 @@ export function ChatWorkspace() {
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, []);
 
-  // The command palette hands a question over in the address (?q=). Take it
-  // once and remove it, so that a refresh doesn't bring it back.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const handedOver = params.get("q");
-    if (!handedOver) return;
-    params.delete("q");
-    const rest = params.toString();
-    window.history.replaceState(
-      {},
-      "",
-      window.location.pathname + (rest ? `?${rest}` : "")
-    );
-    suggest(handedOver);
-  }, [suggest]);
+  // Questions from the command palette.
+  useHandedOverQuestion(suggest);
 
   // ⌘K belongs to the command palette.
   const onShortcut = useEffectEvent((e: KeyboardEvent) => {

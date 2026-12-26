@@ -9,10 +9,11 @@ import { api, type Policy } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Search } from "lucide-react";
 import { prettyPolicyType } from "@/components/dashboard/diff-helpers";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 
 export default function PoliciesPage() {
   const [location] = useLocation();
+  useSearch(); // renders again when only the query string changes
   const urlParams =
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search)
