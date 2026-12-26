@@ -81,6 +81,7 @@ def save_policy(
             doc.model_copy(update={"storage_path": f"{file.folder}/{file.name}"})
         )
     except Exception as e:
+        result.saves_failed += 1
         result.errors.append(f"Storage upload failed {doc.source_url}: {e}")
         logger.exception("Storage upload failed for %s", doc.source_url)
         return

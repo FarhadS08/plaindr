@@ -62,3 +62,20 @@ def test_the_old_text_is_archived_before_the_report_about_it() -> None:
     _save(storage, policy_changed=True)
     names = [call.args[2] for call in storage.upload_archive.call_args_list]
     assert names == ["v3.md", "v3-to-v4.json"]
+
+
+@pytest.mark.parametrize("broken", ["upload_archive", "upload_policy"])
+def test_the_run_counts_as_failed(broken: str) -> None:
+    """Storage was asked several times by then, so this is not a passing hiccup."""
+    storage = MagicMock()
+    getattr(storage, broken).side_effect = RuntimeError("bucket is full")
+    result = _save(storage, policy_changed=True)
+    result.tasks_total = result.scrape_success = 10
+    assert result.failure_reason() == "1 new or changed policies could not be saved"
+    assert "saves_failed=1" in result.summary()
+
+
+def test_a_run_that_saves_its_changes_is_fine() -> None:
+    result = _save(MagicMock(), policy_changed=True)
+    result.tasks_total = result.scrape_success = 10
+    assert result.failure_reason() is None

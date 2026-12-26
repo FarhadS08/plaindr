@@ -38,6 +38,7 @@ class PipelineResult:
     policies_changed: int = 0
     policies_unchanged: int = 0
     policies_duplicate: int = 0
+    saves_failed: int = 0
     diffs_computed: int = 0
     analyses_failed: int = 0
     cosmetic_changes: int = 0
@@ -46,10 +47,11 @@ class PipelineResult:
     completeness_entries: list[CompletenessEntry] = field(default_factory=list)
 
     def failure_reason(self) -> str | None:
-        """Why the run as a whole was useless, or None if it did its work.
+        """Why the run counts as failed, or None if it did its work.
 
         A few failed pages or analyses are normal; all of them failing means
-        something is broken (scraper, storage, AI key or model).
+        something is broken (scraper, storage, AI key or model). Saving is
+        tried several times, so even one failure there means trouble.
         """
         if self.out_of_credits:
             return (
@@ -70,6 +72,8 @@ class PipelineResult:
         analyzed = self.diffs_computed + self.cosmetic_changes
         if analyzed and self.analyses_failed >= analyzed:
             return f"the AI analysis failed for all {self.diffs_computed} changes"
+        if self.saves_failed:
+            return f"{self.saves_failed} new or changed policies could not be saved"
         return None
 
     def summary(self) -> str:
