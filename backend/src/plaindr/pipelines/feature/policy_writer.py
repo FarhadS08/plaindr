@@ -133,7 +133,10 @@ def _replace(
     # all the same, in case it did matter.
     name = f"v{saved.version}-{saved.id[:8]}.md"
     _archive(file, name, saved.content, storage)
-    same_version = doc.model_copy(update={"version": saved.version})
+    # The date stays too: the site shows it as the time of the last change.
+    same_version = doc.model_copy(
+        update={"version": saved.version, "scraped_at": saved.scraped_at}
+    )
     return _Replacement(same_version, report=None, cosmetic=bool(hunks))
 
 

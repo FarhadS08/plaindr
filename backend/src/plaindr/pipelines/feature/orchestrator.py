@@ -11,7 +11,7 @@ isn't a policy, `second_reading` confirms changes, `policy_writer` saves and
 
 import logging
 from contextlib import ExitStack
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -293,6 +293,7 @@ def _rescrape_policy(
             "id": md5_hash(text),
             "content": text,
             "effective_date": effective_date or policy.effective_date,
+            "scraped_at": datetime.now(UTC),
         }
     )
     save_policy(updated, settings, storage, store, result)
