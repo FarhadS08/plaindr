@@ -1,17 +1,14 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Loader2 } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { pageAfterReload } from "./lib/reloadOnMissingPage";
+import { AppPages } from "./lib/appPages";
 import Home from "./pages/Home";
 import SignIn from "./pages/SignIn";
 import SignUp from "./pages/SignUp";
-
-// Loaded when first opened, so the home page doesn't bring the dashboard along.
-const AppPages = lazy(() => import("./pages/AppPages").then(pageAfterReload));
 
 function PageLoading() {
   return (
