@@ -4,6 +4,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { handleRequestError, logTrpcError } from "./errors";
+import { setSecurityHeaders } from "./securityHeaders";
 
 /**
  * Build the Express app (tRPC at /api/trpc) without listening.
@@ -15,10 +16,13 @@ import { handleRequestError, logTrpcError } from "./errors";
  */
 export function createApp(): Express {
   const app = express();
+  app.disable("x-powered-by");
+  app.use(setSecurityHeaders);
 
-  // Vercel rejects request bodies over 4.5 MB, so cap below that.
-  app.use(express.json({ limit: "4mb" }));
-  app.use(express.urlencoded({ limit: "4mb", extended: true }));
+  // Vercel rejects request bodies over 4.5 MB, so cap below that. The website
+  // never compresses what it sends, so compressed bodies are refused.
+  app.use(express.json({ limit: "4mb", inflate: false }));
+  app.use(express.urlencoded({ limit: "4mb", extended: true, inflate: false }));
   app.use(cookieParser());
 
   // Authentication is Supabase Auth: the client sends its access token

@@ -1,5 +1,13 @@
 import { askClaude } from "./_core/llm";
 
+const MAX_MESSAGES = 10;
+const MAX_MESSAGE_LENGTH = 1000;
+
+/** Cut a message, without leaving half of an emoji at the end. */
+function shorten(text: string): string {
+  return text.slice(0, MAX_MESSAGE_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 export interface ConversationMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -17,21 +25,23 @@ export interface ConversationMessage {
  * 
  * @param messages - Array of conversation messages
  * @param currentTitle - Optional current title to avoid generating the same one
- * @returns Generated title string
+ * @returns The title, or null when the AI gave none, so that the caller can
+ *   keep the title the conversation already has
  */
 export async function generateConversationTitle(
   messages: ConversationMessage[], 
   currentTitle?: string
-): Promise<string> {
+): Promise<string | null> {
   // If no messages or very short conversation, return a default
   if (!messages || messages.length === 0) {
     return "New Conversation";
   }
 
-  // Build conversation context (limit to first 10 messages to avoid token limits)
-  const contextMessages = messages.slice(0, 10);
-  const conversationText = contextMessages
-    .map(m => `${m.role.toUpperCase()}: ${m.content}`)
+  // The start of the first messages says enough for a title, and keeps the
+  // request small however long the conversation is.
+  const conversationText = messages
+    .slice(0, MAX_MESSAGES)
+    .map(m => `${m.role.toUpperCase()}: ${shorten(m.content)}`)
     .join('\n\n');
 
   // Try up to 3 times to get a different title
@@ -122,7 +132,7 @@ Respond with ONLY the title text, nothing else.`;
         // Check if we got a different title
         if (!currentTitle || !isSameTitle(cleanTitle, currentTitle)) {
           console.log(`[TitleGeneration] Generated new title: "${cleanTitle}" (attempt ${attempt + 1})`);
-          return cleanTitle || "New Conversation";
+          return cleanTitle || null;
         }
         
         console.log(`[TitleGeneration] Same title returned on attempt ${attempt + 1}, retrying...`);
@@ -138,13 +148,7 @@ Respond with ONLY the title text, nothing else.`;
     return createTitleVariation(currentTitle, messages);
   }
 
-  // Fallback to first message truncation
-  const firstUserMessage = messages.find(m => m.role === 'user');
-  if (firstUserMessage) {
-    const fallback = firstUserMessage.content.slice(0, 50);
-    return fallback + (firstUserMessage.content.length > 50 ? '...' : '');
-  }
-  return "New Conversation";
+  return null;
 }
 
 /**
