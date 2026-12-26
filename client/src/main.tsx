@@ -1,3 +1,4 @@
+import { pageFileFor } from "@/lib/appPages";
 import { reloadOnMissingPage } from "@/lib/reloadOnMissingPage";
 import { trpc } from "@/lib/trpc";
 import { supabase } from "@/lib/supabase";
@@ -68,12 +69,17 @@ const trpcClient = trpc.createClient({
   ],
 });
 
-createRoot(document.getElementById("root")!).render(
-  <trpc.Provider client={trpcClient} queryClient={queryClient}>
-    <QueryClientProvider client={queryClient}>
-      <ClerkAuthProvider>
-        <App />
-      </ClerkAuthProvider>
-    </QueryClientProvider>
-  </trpc.Provider>
-);
+const render = () =>
+  createRoot(document.getElementById("root")!).render(
+    <trpc.Provider client={trpcClient} queryClient={queryClient}>
+      <QueryClientProvider client={queryClient}>
+        <ClerkAuthProvider>
+          <App />
+        </ClerkAuthProvider>
+      </QueryClientProvider>
+    </trpc.Provider>
+  );
+
+// Open a page behind the sign-in without a loading screen in between. If its
+// file can't load, the page itself reports it.
+pageFileFor(window.location.pathname).then(render, render);
