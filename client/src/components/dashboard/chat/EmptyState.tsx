@@ -18,7 +18,7 @@ export function EmptyState({ onPick }: { onPick: (prompt: string) => void }) {
         <span className="mx-1 inline-block h-4 px-1 rounded border border-border bg-muted font-mono text-[10px] align-middle">
           [N]
         </span>
-        in the answer maps to a source on the right rail.
+        in the answer maps to a source.
       </p>
       <EmptyPromptsArea onPick={onPick} />
     </div>
