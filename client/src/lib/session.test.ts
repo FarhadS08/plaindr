@@ -1,6 +1,7 @@
 import type { Session, User } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
-import { keepUnchangedUser } from "./session";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+import { keepUnchangedUser, startOverForAnotherUser } from "./session";
 
 function session(token: string, user: Partial<User> = {}): Session {
   return {
@@ -46,5 +47,51 @@ describe("keepUnchangedUser", () => {
     const signedIn = session("new");
     expect(keepUnchangedUser(null, signedIn)).toBe(signedIn);
     expect(keepUnchangedUser(signedIn, null)).toBeNull();
+  });
+});
+
+describe("startOverForAnotherUser", () => {
+  /** A page that is open and shows data of the signed-in user. */
+  async function openPage() {
+    const client = new QueryClient();
+    client.setQueryData(["closed page"], "data of user-1");
+    const load = vi.fn(async () => "data of user-1");
+    const page = new QueryObserver(client, {
+      queryKey: ["open page"],
+      queryFn: load,
+    });
+    page.subscribe(() => {});
+    await vi.waitFor(() => expect(page.getCurrentResult().isSuccess).toBe(true));
+    return { client, load, page, follow: startOverForAnotherUser(client) };
+  }
+
+  it("drops cached data and loads the open page again", async () => {
+    const { client, load, page, follow } = await openPage();
+    follow(session("a"));
+    load.mockResolvedValue("data of user-2");
+    follow(session("b", { id: "user-2" }));
+
+    expect(client.getQueryData(["closed page"])).toBeUndefined();
+    expect(page.getCurrentResult().data).toBeUndefined();
+    await vi.waitFor(() =>
+      expect(page.getCurrentResult().data).toBe("data of user-2")
+    );
+  });
+
+  it("notices another user after a time without a session", async () => {
+    const { client, follow } = await openPage();
+    follow(session("a"));
+    follow(null);
+    follow(session("b", { id: "user-2" }));
+    expect(client.getQueryData(["closed page"])).toBeUndefined();
+  });
+
+  it("keeps the data on the first sign-in and on new tokens", async () => {
+    const { client, load, follow } = await openPage();
+    follow(null);
+    follow(session("a"));
+    follow(session("new token"));
+    expect(client.getQueryData(["closed page"])).toBe("data of user-1");
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

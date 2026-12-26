@@ -29,7 +29,7 @@ import {
 import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Session, User } from '@supabase/supabase-js';
-import { keepUnchangedUser } from '@/lib/session';
+import { keepUnchangedUser, startOverForAnotherUser } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import {
   DropdownMenu,
@@ -80,20 +80,23 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   // Cached tRPC/React Query data belongs to the signed-in user; drop it
-  // on sign-out so the next user in this tab never sees it.
+  // on sign-out and when another user signs in, so nobody sees it but them.
   const queryClient = useQueryClient();
 
   useEffect(() => {
     let alive = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!alive) return;
-      setSession(previous => keepUnchangedUser(previous, data.session));
+    const startOver = startOverForAnotherUser(queryClient);
+    const takeSession = (next: Session | null) => {
+      startOver(next);
+      setSession(previous => keepUnchangedUser(previous, next));
       setIsLoading(false);
+    };
+    supabase.auth.getSession().then(({ data }) => {
+      if (alive) takeSession(data.session);
     });
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === 'SIGNED_OUT') queryClient.clear();
-      setSession(previous => keepUnchangedUser(previous, s));
-      setIsLoading(false);
+      takeSession(s);
     });
     return () => {
       alive = false;

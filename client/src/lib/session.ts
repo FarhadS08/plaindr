@@ -1,4 +1,5 @@
 import type { Session } from "@supabase/supabase-js";
+import type { QueryClient } from "@tanstack/react-query";
 
 /**
  * The new session, with the previous user object if that user hasn't changed.
@@ -16,4 +17,21 @@ export function keepUnchangedUser(
     before.id === next?.user.id &&
     before.updated_at === next.user.updated_at;
   return isUnchanged ? { ...next, user: before } : next;
+}
+
+/**
+ * Returns a function to call with every new session. When it belongs to
+ * another user than the one before, cached data is dropped and open pages
+ * load theirs again.
+ *
+ * Another account can sign in from a second tab without a sign-out first.
+ */
+export function startOverForAnotherUser(queryClient: QueryClient) {
+  let lastUserId: string | undefined;
+  return (session: Session | null) => {
+    if (!session) return;
+    const isAnotherUser = !!lastUserId && lastUserId !== session.user.id;
+    lastUserId = session.user.id;
+    if (isAnotherUser) void queryClient.resetQueries();
+  };
 }
