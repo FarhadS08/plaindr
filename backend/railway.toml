@@ -9,9 +9,9 @@ dockerfilePath = "Dockerfile"
 # Dockerfile keeps working for docker run, CI, and any future PaaS.
 restartPolicyType = "on_failure"
 restartPolicyMaxRetries = 3
-# /health answers 503 until the policies are loaded (~30-60s), then 200.
+# /ready answers 503 until the policies are loaded (~30-60s), then 200.
 # Railway moves visitors to a new deployment at the first 200, so the old
 # one keeps answering until then. If Supabase is down for the whole timeout,
 # the new deployment is refused and the old one stays.
-healthcheckPath = "/health"
+healthcheckPath = "/ready"
 healthcheckTimeout = 300

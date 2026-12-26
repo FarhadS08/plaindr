@@ -45,7 +45,7 @@ async def lifespan(app: FastAPI):
     """Load the policies in the background while the app runs.
 
     PolicyStore loads ~500 files from Supabase, which takes 30-60s. Until
-    then /health answers 503, so that Railway keeps sending visitors to the
+    then /ready answers 503, so that Railway keeps sending visitors to the
     previous deployment. No visitor can trigger a load meanwhile, which is
     why the warm-up has to try again after a failure.
     """
@@ -85,14 +85,18 @@ def create_app() -> FastAPI:
     app.include_router(store_admin.router, prefix="/api")
     app.include_router(user_policies.router, prefix="/api")
 
+    # Both are async on purpose: plain functions share a thread pool that fills
+    # up with requests waiting for the PolicyStore during startup.
     @app.get("/health")
-    async def _health() -> JSONResponse:
+    async def _health() -> dict:
+        """The process answers."""
+        return {"status": "ok"}
+
+    @app.get("/ready")
+    async def _ready() -> JSONResponse:
         """Tell Railway whether this deployment can answer visitors.
 
-        503 until the policies are loaded for the first time, then always
-        200. Only reads a flag, and is async on purpose: plain functions
-        share a thread pool that fills up with requests waiting for the
-        PolicyStore during startup.
+        503 until the policies are loaded for the first time, then always 200.
         """
         if not policy_store_loaded.is_set():
             return JSONResponse({"status": "loading"}, status_code=503)

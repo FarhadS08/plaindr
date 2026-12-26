@@ -130,16 +130,16 @@ def _warm_up_threads() -> list[threading.Thread]:
     return [t for t in threading.enumerate() if t.name == "policy-store-warm-up"]
 
 
-def test_health_is_ok_only_once_the_store_is_loaded(
+def test_ready_is_ok_only_once_the_store_is_loaded(
     slow_store: type[_SlowStore],
 ) -> None:
     client = TestClient(create_app())
-    assert client.get("/health").status_code == 503
+    assert client.get("/ready").status_code == 503
     dependencies.get_policy_store()
-    assert client.get("/health").status_code == 200
+    assert client.get("/ready").status_code == 200
 
 
-def test_health_stays_ok_during_and_after_a_failed_reload(
+def test_ready_stays_ok_during_and_after_a_failed_reload(
     slow_store: type[_SlowStore], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = create_app()
@@ -150,24 +150,24 @@ def test_health_stays_ok_during_and_after_a_failed_reload(
     during: list[int] = []
 
     def reload(_store: object) -> None:
-        during.append(client.get("/health").status_code)
+        during.append(client.get("/ready").status_code)
         raise ConnectionError("storage is unreachable")
 
     monkeypatch.setattr(_SlowStore, "reload", reload, raising=False)
     headers = {"X-Admin-Token": "test-admin"}
     assert client.post("/api/store/reload", headers=headers).status_code == 500
     assert during == [200]
-    assert client.get("/health").status_code == 200
+    assert client.get("/ready").status_code == 200
 
 
 def test_the_warm_up_tries_again_until_the_store_is_loaded(
     slow_store: type[_SlowStore], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nobody else would: without a 200 from /health no visitor arrives."""
+    """Nobody else would: without a 200 from /ready no visitor arrives."""
     monkeypatch.setattr(app_module, "_WARM_UP_PAUSE", 0.01, raising=False)
     slow_store.failures_left = 2
     with TestClient(create_app()) as client:
-        _wait_until(lambda: client.get("/health").status_code == 200)
+        _wait_until(lambda: client.get("/ready").status_code == 200)
         assert slow_store.loads == 3
         _wait_until(lambda: not _warm_up_threads())
     assert slow_store.loads == 3
@@ -188,7 +188,7 @@ def test_the_warm_up_stops_at_shutdown(
 def test_health_answers_while_many_requests_wait_for_the_store(
     slow_store: type[_SlowStore],
 ) -> None:
-    """Waiting requests can fill the thread pool; /health must not need it."""
+    """They can fill the thread pool, which these two must not need."""
     release = threading.Event()
 
     class _EmptyStore:
@@ -202,7 +202,7 @@ def test_health_answers_while_many_requests_wait_for_the_store(
     app = create_app()
     app.dependency_overrides[dependencies.get_policy_store] = waiting_store
 
-    async def scenario() -> int:
+    async def scenario() -> list[int]:
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://test"
@@ -212,10 +212,12 @@ def test_health_answers_while_many_requests_wait_for_the_store(
             ]
             await asyncio.sleep(0.2)
             try:
-                health = await asyncio.wait_for(client.get("/health"), timeout=2)
-                return health.status_code
+                return [
+                    (await asyncio.wait_for(client.get(path), timeout=2)).status_code
+                    for path in ("/health", "/ready")
+                ]
             finally:
                 release.set()
                 await asyncio.gather(*waiting)
 
-    assert asyncio.run(scenario()) == 503
+    assert asyncio.run(scenario()) == [200, 503]
