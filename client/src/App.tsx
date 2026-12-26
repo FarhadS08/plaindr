@@ -1,27 +1,32 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import NotFound from "@/pages/NotFound";
+import { Loader2 } from "lucide-react";
+import { lazy, Suspense } from "react";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import { pageAfterReload } from "./lib/reloadOnMissingPage";
 import Home from "./pages/Home";
-import History from "./pages/History";
-import Profile from "./pages/Profile";
 import SignIn from "./pages/SignIn";
 import SignUp from "./pages/SignUp";
-import Dashboard from "./pages/Dashboard";
-import Chat from "./pages/Chat";
-import Policies from "./pages/Policies";
-import PolicyDetail from "./pages/PolicyDetail";
-import DiffDetail from "./pages/DiffDetail";
-import Diffs from "./pages/Diffs";
-import Library from "./pages/Library";
-import OrgOverview from "./pages/org/OrgOverview";
-import OrgMembers from "./pages/org/OrgMembers";
-import OrgInvites from "./pages/org/OrgInvites";
-import OrgProfile from "./pages/org/OrgProfile";
-import OrgSettings from "./pages/org/OrgSettings";
-import InviteAccept from "./pages/InviteAccept";
+
+// Loaded when first opened, so the home page doesn't bring the dashboard along.
+const AppPages = lazy(() => import("./pages/AppPages").then(pageAfterReload));
+
+function PageLoading() {
+  return (
+    <div
+      role="status"
+      className="min-h-screen flex items-center justify-center bg-background"
+    >
+      <Loader2
+        aria-hidden
+        className="h-5 w-5 text-muted-foreground animate-spin"
+      />
+      <span className="sr-only">Loading</span>
+    </div>
+  );
+}
 
 function Router() {
   return (
@@ -29,23 +34,7 @@ function Router() {
       <Route path={"/"} component={Home} />
       <Route path={"/sign-in"} component={SignIn} />
       <Route path={"/sign-up"} component={SignUp} />
-      <Route path={"/history"} component={History} />
-      <Route path={"/profile"} component={Profile} />
-      <Route path={"/dashboard"} component={Dashboard} />
-      <Route path={"/dashboard/chat"} component={Chat} />
-      <Route path={"/dashboard/library"} component={Library} />
-      <Route path={"/dashboard/policies"} component={Policies} />
-      <Route path={"/dashboard/policies/:sourceUrlEncoded"} component={PolicyDetail} />
-      <Route path={"/dashboard/diffs"} component={Diffs} />
-      <Route path={"/dashboard/diffs/:id"} component={DiffDetail} />
-      <Route path={"/org"} component={OrgOverview} />
-      <Route path={"/org/members"} component={OrgMembers} />
-      <Route path={"/org/invites"} component={OrgInvites} />
-      <Route path={"/org/profile"} component={OrgProfile} />
-      <Route path={"/org/settings"} component={OrgSettings} />
-      <Route path={"/invite/:code"} component={InviteAccept} />
-      <Route path={"/404"} component={NotFound} />
-      <Route component={NotFound} />
+      <Route component={AppPages} />
     </Switch>
   );
 }
@@ -59,7 +48,9 @@ function App() {
       >
         <TooltipProvider>
           <Toaster />
-          <Router />
+          <Suspense fallback={<PageLoading />}>
+            <Router />
+          </Suspense>
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

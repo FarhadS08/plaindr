@@ -1,3 +1,4 @@
+import { reloadOnMissingPage } from "@/lib/reloadOnMissingPage";
 import { trpc } from "@/lib/trpc";
 import { supabase } from "@/lib/supabase";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,6 +8,8 @@ import superjson from "superjson";
 import App from "./App";
 import "./index.css";
 import { ClerkAuthProvider } from "./contexts/ClerkContext";
+
+reloadOnMissingPage(window);
 
 const queryClient = new QueryClient();
 
