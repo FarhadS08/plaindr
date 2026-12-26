@@ -659,8 +659,9 @@ export default function History() {
                   </Link>
                 </div>
 
-                {/* Conversations List */}
-                <ScrollArea className="flex-1">
+                {/* Conversations List. Radix lays its content out as a table, which
+                    long titles would push past the edge, together with the buttons. */}
+                <ScrollArea className="flex-1 [&>[data-slot=scroll-area-viewport]>div]:block!">
                   {isLoading ? (
                     <div className="p-3 space-y-2">
                       {[1, 2, 3].map((i) => (
