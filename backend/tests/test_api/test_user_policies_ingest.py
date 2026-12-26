@@ -9,7 +9,6 @@ import pytest
 from plaindr.api.routers import user_policies as up
 from plaindr.models.company import CompanyDocument
 
-
 # ---------------------------------------------------------------------------
 # Test doubles
 # ---------------------------------------------------------------------------

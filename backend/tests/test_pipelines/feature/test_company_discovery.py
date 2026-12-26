@@ -180,7 +180,9 @@ class TestInferCompanyIdentity:
         def _boom(*a, **k) -> None:
             raise RuntimeError("no credits")
 
-        monkeypatch.setattr(company_discovery_mod, "_call_anthropic_for_identity", _boom)
+        monkeypatch.setattr(
+            company_discovery_mod, "_call_anthropic_for_identity", _boom
+        )
         name, category = infer_company_identity(
             "https://cooltool.ai", ["Privacy Policy"], settings=_NoSettings(),
         )

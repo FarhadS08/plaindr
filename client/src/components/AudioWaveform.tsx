@@ -10,6 +10,20 @@ interface AudioWaveformProps {
   maxHeight?: number;
 }
 
+/** Spread the frequency data (0-255 per value) over the bars, as heights. */
+export function toBarHeights(
+  data: Uint8Array,
+  barCount: number,
+  minHeight: number,
+  maxHeight: number,
+): number[] {
+  const step = Math.floor(data.length / barCount);
+  return Array.from({ length: barCount }, (_, i) => {
+    const value = data[Math.min(i * step, data.length - 1)];
+    return minHeight + (value / 255) * (maxHeight - minHeight);
+  });
+}
+
 export function AudioWaveform({
   isActive,
   className = '',
@@ -51,19 +65,7 @@ export function AudioWaveform({
         
         analyserRef.current.getByteFrequencyData(dataArray);
         
-        // Map frequency data to bar heights
-        const levels: number[] = [];
-        const step = Math.floor(dataArray.length / barCount);
-        
-        for (let i = 0; i < barCount; i++) {
-          const index = Math.min(i * step, dataArray.length - 1);
-          const value = dataArray[index];
-          // Normalize to our height range
-          const normalizedHeight = minHeight + (value / 255) * (maxHeight - minHeight);
-          levels.push(normalizedHeight);
-        }
-        
-        setAudioLevels(levels);
+        setAudioLevels(toBarHeights(dataArray, barCount, minHeight, maxHeight));
         animationFrameRef.current = requestAnimationFrame(updateLevels);
       };
       

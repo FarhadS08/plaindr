@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Protocol
 from urllib.parse import urlparse
 
 from plaindr.clients.protocol import UrlDiscoveryProtocol
@@ -62,7 +63,9 @@ def discover_policies_for_domain(
     """Map a domain and return same-domain, type-tagged policy URLs."""
     parsed = urlparse(main_url)
     if not parsed.scheme or not parsed.netloc:
-        raise ValueError(f"main_url must be an absolute URL with scheme and host: {main_url!r}")
+        raise ValueError(
+            f"main_url must be an absolute URL with scheme and host: {main_url!r}"
+        )
 
     origin = f"{parsed.scheme}://{parsed.netloc}"
     base_domain = _registrable_domain(parsed.netloc)
