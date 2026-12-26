@@ -1,4 +1,5 @@
 /** Who may change or remove whom in an organization, down to the database. */
+import { readdirSync, readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { canManageMember, type OrgRole } from "@shared/orgRoles";
@@ -38,7 +39,7 @@ beforeEach(() => {
     createClient("https://db.test", "test-only-not-a-key", {
       auth: { persistSession: false },
       global: { fetch: fakeDatabase },
-    }),
+    })
   );
 });
 
@@ -89,4 +90,36 @@ it("the rule that server and members page share", () => {
   expect(canManageMember("admin", "owner")).toBe(false);
   expect(canManageMember("member", "member")).toBe(false);
   expect(canManageMember("owner", "owner")).toBe(true);
+});
+
+/** The policies that are left after running every migration in order. */
+function databasePolicies(table: string) {
+  const folder = new URL("../supabase/migrations/", import.meta.url);
+  const statement =
+    /(create|drop) policy (?:if exists )?"([^"]+)"\s+on (\w+)([^;]*);/gi;
+  const policies = new Map<string, string>();
+  for (const file of readdirSync(folder).sort()) {
+    if (!file.endsWith(".sql")) continue;
+    const sql = readFileSync(new URL(file, folder), "utf8");
+    for (const [, action, name, on, rule] of sql.matchAll(statement)) {
+      if (on !== table) continue;
+      if (action.toLowerCase() === "drop") policies.delete(name);
+      else policies.set(name, rule.replace(/\s+/g, " ").trim());
+    }
+  }
+  return policies;
+}
+
+it("the database lets admins change and remove only members, too", () => {
+  const rules = [...databasePolicies("organization_members").values()];
+  const update = rules.filter(rule => rule.startsWith("for update"));
+  const remove = rules.filter(rule => rule.startsWith("for delete"));
+
+  expect(update.sort()).toEqual([
+    "for update using ( is_org_admin(organization_id) and role = 'member' ) with check ( is_org_admin(organization_id) and role <> 'owner' )",
+    "for update using (is_org_owner(organization_id)) with check (is_org_owner(organization_id))",
+  ]);
+  expect(remove).toEqual([
+    "for delete using ( user_id = current_user_id() or is_org_owner(organization_id) or (is_org_admin(organization_id) and role = 'member') )",
+  ]);
 });
