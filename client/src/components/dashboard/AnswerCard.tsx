@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   ArrowRight,
@@ -795,50 +795,57 @@ function InlineMarkdown({
   sources: QuerySource[];
   citationCtx?: CitationContext;
 }) {
+  // New functions on every render would replace the citation buttons while they
+  // are being clicked, and drop the focus from them.
+  const components = useMemo<Components>(
+    () => ({
+      p: ({ children }) => (
+        <p className="text-[13.5px] leading-[1.6] text-foreground/90 my-1.5 first:mt-0">
+          {withCitationChips(children, sources, citationCtx)}
+        </p>
+      ),
+      li: ({ children }) => (
+        <li className="pl-4 relative text-[13.5px] leading-[1.6] text-foreground/90 my-0.5 before:content-[''] before:absolute before:left-1 before:top-[0.65em] before:w-1 before:h-1 before:rounded-full before:bg-primary/50">
+          {withCitationChips(children, sources, citationCtx)}
+        </li>
+      ),
+      ul: ({ children }) => (
+        <ul className="my-1.5 space-y-0.5">{children}</ul>
+      ),
+      ol: ({ children }) => (
+        <ol className="my-1.5 space-y-0.5 list-decimal pl-5">{children}</ol>
+      ),
+      strong: ({ children }) => (
+        <strong className="font-semibold text-foreground">
+          {children}
+        </strong>
+      ),
+      em: ({ children }) => (
+        <em className="italic text-foreground/95">{children}</em>
+      ),
+      a: ({ href, children }) => (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="text-primary hover:underline"
+        >
+          {children}
+        </a>
+      ),
+      h4: ({ children }) => (
+        <h4 className="text-[12.5px] font-semibold uppercase tracking-wide text-muted-foreground mt-3 mb-1">
+          {children}
+        </h4>
+      ),
+    }),
+    [sources, citationCtx]
+  );
+
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
-      components={{
-        p: ({ children }) => (
-          <p className="text-[13.5px] leading-[1.6] text-foreground/90 my-1.5 first:mt-0">
-            {withCitationChips(children, sources, citationCtx)}
-          </p>
-        ),
-        li: ({ children }) => (
-          <li className="pl-4 relative text-[13.5px] leading-[1.6] text-foreground/90 my-0.5 before:content-[''] before:absolute before:left-1 before:top-[0.65em] before:w-1 before:h-1 before:rounded-full before:bg-primary/50">
-            {withCitationChips(children, sources, citationCtx)}
-          </li>
-        ),
-        ul: ({ children }) => (
-          <ul className="my-1.5 space-y-0.5">{children}</ul>
-        ),
-        ol: ({ children }) => (
-          <ol className="my-1.5 space-y-0.5 list-decimal pl-5">{children}</ol>
-        ),
-        strong: ({ children }) => (
-          <strong className="font-semibold text-foreground">
-            {children}
-          </strong>
-        ),
-        em: ({ children }) => (
-          <em className="italic text-foreground/95">{children}</em>
-        ),
-        a: ({ href, children }) => (
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="text-primary hover:underline"
-          >
-            {children}
-          </a>
-        ),
-        h4: ({ children }) => (
-          <h4 className="text-[12.5px] font-semibold uppercase tracking-wide text-muted-foreground mt-3 mb-1">
-            {children}
-          </h4>
-        ),
-      }}
+      components={components}
     >
       {text}
     </ReactMarkdown>
