@@ -5,7 +5,12 @@ import path from "path";
 import { defineConfig } from "vite";
 
 // NO Manus runtime plugin - using Clerk authentication only
-const plugins = [react(), tailwindcss(), jsxLocPlugin()];
+const plugins = [
+  react(),
+  tailwindcss(),
+  // Notes the source line on every element. Only of use while developing.
+  { ...jsxLocPlugin(), apply: "serve" as const },
+];
 
 export default defineConfig({
   plugins,
