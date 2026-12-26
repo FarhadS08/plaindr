@@ -322,7 +322,7 @@ function Hero() {
           transition={{ duration: 0.8, delay: 0.3 }}
           className="relative mx-auto max-w-5xl"
         >
-          <div className="relative aspect-[16/10] sm:aspect-[16/8]">
+          <div className="relative md:aspect-[16/8]">
             {/* Centerpiece orb */}
             <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[280px] h-[280px] sm:w-[360px] sm:h-[360px]">
               <AnimatedOrb hue={280} isActive intensity={0.9} />
@@ -353,7 +353,7 @@ function Hero() {
             </motion.div>
 
             {/* Mobile stack of cards */}
-            <div className="md:hidden absolute inset-x-0 bottom-0 px-2 space-y-3">
+            <div className="md:hidden relative px-2 space-y-3">
               <AnswerCard />
             </div>
           </div>
