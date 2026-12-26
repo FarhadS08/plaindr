@@ -21,17 +21,18 @@ export function keepUnchangedUser(
 
 /**
  * Returns a function to call with every new session. When it belongs to
- * another user than the one before, cached data is dropped and open pages
- * load theirs again.
+ * another user than the one before, cached data is dropped and the answer is
+ * true: what open pages remember themselves has to go too.
  *
  * Another account can sign in from a second tab without a sign-out first.
  */
 export function startOverForAnotherUser(queryClient: QueryClient) {
   let lastUserId: string | undefined;
-  return (session: Session | null) => {
-    if (!session) return;
+  return (session: Session | null): boolean => {
+    if (!session) return false;
     const isAnotherUser = !!lastUserId && lastUserId !== session.user.id;
     lastUserId = session.user.id;
     if (isAnotherUser) void queryClient.resetQueries();
+    return isAnotherUser;
   };
 }

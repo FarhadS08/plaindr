@@ -20,6 +20,7 @@ import type { ReactElement, ReactNode } from 'react';
 import {
   cloneElement,
   createContext,
+  Fragment,
   isValidElement,
   useContext,
   useEffect,
@@ -79,6 +80,7 @@ function normalizeUser(u: User | null): AuthUser | null {
 export function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [userChanges, setUserChanges] = useState(0);
   // Cached tRPC/React Query data belongs to the signed-in user; drop it
   // on sign-out and when another user signs in, so nobody sees it but them.
   const queryClient = useQueryClient();
@@ -87,7 +89,7 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
     let alive = true;
     const startOver = startOverForAnotherUser(queryClient);
     const takeSession = (next: Session | null) => {
-      startOver(next);
+      if (startOver(next)) setUserChanges(count => count + 1);
       setSession(previous => keepUnchangedUser(previous, next));
       setIsLoading(false);
     };
@@ -122,7 +124,10 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+    <AuthContext.Provider value={value}>
+      {/* For another user every page starts over, with nothing of the last. */}
+      <Fragment key={userChanges}>{children}</Fragment>
+    </AuthContext.Provider>
   );
 }
 

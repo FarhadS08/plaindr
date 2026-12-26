@@ -159,7 +159,8 @@ export default function Profile() {
   const upsertMutation = trpc.profiles.upsert.useMutation({
     onSuccess: (saved) => {
       toast.success('Profile saved successfully');
-      if (saved.user_id === clerkUser?.id) {
+      // By now someone else may have signed in: their data stays as it is.
+      if (utils.profiles.get.getData()?.user_id === saved.user_id) {
         utils.profiles.get.setData(undefined, saved);
       }
       refetch();

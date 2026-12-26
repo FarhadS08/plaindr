@@ -69,7 +69,7 @@ describe("startOverForAnotherUser", () => {
     const { client, load, page, follow } = await openPage();
     follow(session("a"));
     load.mockResolvedValue("data of user-2");
-    follow(session("b", { id: "user-2" }));
+    expect(follow(session("b", { id: "user-2" }))).toBe(true);
 
     expect(client.getQueryData(["closed page"])).toBeUndefined();
     expect(page.getCurrentResult().data).toBeUndefined();
@@ -81,16 +81,16 @@ describe("startOverForAnotherUser", () => {
   it("notices another user after a time without a session", async () => {
     const { client, follow } = await openPage();
     follow(session("a"));
-    follow(null);
-    follow(session("b", { id: "user-2" }));
+    expect(follow(null)).toBe(false);
+    expect(follow(session("b", { id: "user-2" }))).toBe(true);
     expect(client.getQueryData(["closed page"])).toBeUndefined();
   });
 
   it("keeps the data on the first sign-in and on new tokens", async () => {
     const { client, load, follow } = await openPage();
-    follow(null);
-    follow(session("a"));
-    follow(session("new token"));
+    expect(follow(null)).toBe(false);
+    expect(follow(session("a"))).toBe(false);
+    expect(follow(session("new token"))).toBe(false);
     expect(client.getQueryData(["closed page"])).toBe("data of user-1");
     expect(load).toHaveBeenCalledTimes(1);
   });
