@@ -373,6 +373,247 @@ class TestSelectPolicies:
         assert COMPANY_B_ID in first_four
 
 
+class TestPolicyTypeInAQuestion:
+    @pytest.mark.parametrize(("question", "types"), [
+        ("What does Acme Corp do with my photos?", {"privacy", "tos"}),
+        ("What do Acme Corp's ToS say?", {"tos"}),
+        ("Who owns my photos under the TOS of Acme Corp?", {"tos"}),
+        ("Which services does Acme Corp offer?", {"tos"}),
+    ])
+    def test_photos_are_not_terms_of_service(
+        self, mock_storage: MagicMock, mock_settings: MagicMock,
+        question: str, types: set[str],
+    ) -> None:
+        mock_storage.download_all_policies.return_value = {
+            f"{kind}.md": _build_policy_md(
+                f"https://acme.example.com/{kind}", "Acme Corp", COMPANY_A_ID,
+                kind, f"{_CONTENT_A} {kind}",
+            )
+            for kind in ("privacy", "tos")
+        }
+        store = PolicyStore(mock_storage, mock_settings)
+        store.load()
+        assert {p.policy_type for p in store.select_policies(question)} == types
+
+
+# ── Recognising companies in a question ────────────────
+
+
+# Real names, chosen because part of the name is an everyday word or because
+# a common word looks similar.
+_KNOWN = {
+    "Adobe Express": "",
+    "Box AI": "https://www.box.com/ai",
+    "Canva": "https://canva.com/",
+    "Character.AI": "https://character.ai/",
+    "ChatGPT": "https://chatgpt.com/",
+    "Claude": "https://claude.ai/",
+    "Consensus": "https://consensus.app/",
+    "Copy.ai": "https://copy.ai/",
+    "DeepSeek": "https://deepseek.com/",
+    "ElevenLabs": "https://elevenlabs.io/",
+    "Google Gemini": "https://gemini.google.com/",
+    "Google Workspace AI": "https://workspace.google.com/",
+    "Grammarly": "https://grammarly.com/",
+    "Imagine by Meta": "",
+    "Jasper": "https://jasper.ai/",
+    "LINER (GetLiner)": "https://getliner.com/",
+    "Mem.ai": "https://get.mem.ai/",
+    "Midjourney": "https://midjourney.com/",
+    "Miro AI": "",
+    "NotebookLM": "https://notebooklm.google.com/",
+    "Otter.ai": "https://otter.ai/",
+    "Perplexity AI": "https://perplexity.ai/",
+    "Quizlet": "https://www.quizlet.com/",
+    "Remove.bg": "https://remove.bg/",
+    "Runway": "https://runwayml.com/",
+    "Together AI": "https://www.together.ai/",
+    "You.com": "https://you.com/",
+}
+_ALIASES = {
+    "ChatGPT": ["OpenAI", "GPT"],
+    "Google Gemini": ["Google", "Gemini", "Bard"],
+    "Imagine by Meta": ["Meta", "Meta AI"],
+    "Together AI": ["Together"],
+}
+
+
+class TestCompaniesInAQuestion:
+    @pytest.fixture
+    def named(self, mock_storage: MagicMock, mock_settings: MagicMock) -> PolicyStore:
+        """A store with one privacy policy for each company above."""
+        ids = {name: UUID(int=i) for i, name in enumerate(_KNOWN, 1)}
+        mock_storage.download_text.side_effect = None
+        mock_storage.download_text.return_value = yaml.dump(
+            [
+                {
+                    "id": str(ids[name]),
+                    "name": name,
+                    "category": "ai",
+                    "main_url": url or None,
+                    "aliases": _ALIASES.get(name, []),
+                }
+                for name, url in _KNOWN.items()
+            ]
+        )
+        mock_storage.download_all_policies.return_value = {
+            f"{i}.md": _build_policy_md(
+                f"https://policies.example.com/{i}", name, ids[name], "privacy",
+                f"{_CONTENT_A} {name}",
+            )
+            for i, name in enumerate(_KNOWN)
+        }
+        store = PolicyStore(mock_storage, mock_settings)
+        store.load()
+        return store
+
+    @staticmethod
+    def _companies(store: PolicyStore, question: str) -> set[str | None]:
+        return {
+            store.get_company_name(p.author_id)
+            for p in store.select_policies(question)
+        }
+
+    @pytest.mark.parametrize("question", [
+        "Which AI tools let you opt out of training?",
+        "How do I get my data deleted?",
+        "How Do I Get My Data Deleted?",
+        "You said chats are deleted. Get me the details. Copy the clause.",
+        "Can I remove the background from pictures of people?",
+        "How do AI tools work together in a company?",
+        "Which tools offer a workspace for teams?",
+        "Can I create a character based on a real person?",
+        "Is there a check box to opt out?",
+        "Imagine I delete my account, what happens?",
+        "Who can see what I type?",
+        "How do I stay in line with GDPR?",
+        "Is it bad to upload my passport?",
+        "Can I generate Harry Potter images?",
+        "Does the tool check my grammar?",
+        "Can I share my notebook?",
+        "Can I print AI art on canvas?",
+        "Does the board of directors see my data?",
+        "What does the “Copy” button store?",
+        "PLEASE DO NOT COPY MY DATA",
+        "Can I REMOVE my chats?",
+        "Copy privacy policy text into my own site?",
+    ])
+    def test_everyday_words_are_not_companies(
+        self, named: PolicyStore, question: str,
+    ) -> None:
+        assert self._companies(named, question) == set()
+
+    @pytest.mark.parametrize(("question", "company"), [
+        ("How do I get my data deleted from ChatGPT?", "ChatGPT"),
+        ("Can I remove my data from Claude?", "Claude"),
+        ("Who owns the copy I generate with Jasper?", "Jasper"),
+        ("Who owns the copy, Jasper or me?", "Jasper"),
+        ("Can I open ChatGPT and copy my chats?", "ChatGPT"),
+        ("If I leave Claude and remove my account, what is kept?", "Claude"),
+        ("Does ChatGPT, you know, sell data?", "ChatGPT"),
+    ])
+    def test_only_the_named_company_is_found(
+        self, named: PolicyStore, question: str, company: str,
+    ) -> None:
+        assert self._companies(named, question) == {company}
+
+    def test_a_name_is_found_after_a_word_that_contains_it(
+        self, named: PolicyStore,
+    ) -> None:
+        question = "What metadata do Meta and Claude collect?"
+        assert self._companies(named, question) == {"Imagine by Meta", "Claude"}
+
+    @pytest.mark.parametrize(("question", "companies"), [
+        ("What does you.com log?", {"You.com"}),
+        ("Does copy ai own my text?", {"Copy.ai"}),
+        ("Does box.com scan files?", {"Box AI"}),
+        ("Is together.ai compliant?", {"Together AI"}),
+        ("Is Box safe?", {"Box AI"}),
+        ("What does Together do with my data?", {"Together AI"}),
+        ("Compare Character AI and Canva", {"Character.AI", "Canva"}),
+        ("Is Consensus private?", {"Consensus"}),
+        ("Box privacy policy", {"Box AI"}),
+        ("Together terms of service", {"Together AI"}),
+        ("Is BOX safe?", {"Box AI"}),
+        ('Does "Box" keep files?', {"Box AI"}),
+        ("Does (Box) keep files?", {"Box AI"}),
+    ])
+    def test_a_company_named_after_an_everyday_word_is_found(
+        self, named: PolicyStore, question: str, companies: set[str],
+    ) -> None:
+        assert self._companies(named, question) == companies
+
+    @pytest.mark.parametrize("question", [
+        "Compare box and canva",
+        "Compare box & canva",
+        "compare canva with box on data use",
+        "Compare ChatGPT, Claude and box",
+        "Compare ChatGPT and together",
+        "compare box and grammerly",
+        "Compare the box with canva",
+        "How does box compare to canva?",
+        "How does canva compare with character?",
+        "What is the difference between canva and box?",
+        "Box vs Canva: who trains on my files?",
+        "canva vs. box",
+        "canva/box",
+        "Copy vs Jasper",
+        "Is canva safer than box?",
+        "How is box different from canva?",
+        "Is box as strict as canva about training?",
+        "Should we use canva instead of box for client files?",
+        "How does canva stack up against box?",
+        "box v canva",
+        "Is box safer than canva?",
+        "Is character stricter than replika?",
+        "Do canva and box sell data?",
+        "Which is stricter on data, box or canva?",
+        "Does canva or box keep files longer?",
+        "Which is stricter, copy or jasper?",
+        "Compare box, canva and claude",
+        "Who writes better: ChatGPT vs copy editors?",
+    ])
+    def test_an_unclear_comparison_is_left_to_the_planner(
+        self, named: PolicyStore, question: str,
+    ) -> None:
+        """Answering from the clear name alone would drop the other side."""
+        assert self._companies(named, question) == set()
+
+    def test_a_comparison_of_clearly_written_names_needs_no_planner(
+        self, named: PolicyStore,
+    ) -> None:
+        question = "Is Canva safer than Box?"
+        assert self._companies(named, question) == {"Box AI", "Canva"}
+
+    def test_you_in_a_comparison_is_not_a_company(self, named: PolicyStore) -> None:
+        question = "Compare Claude and ChatGPT on how they use the data you enter"
+        assert self._companies(named, question) == {"Claude", "ChatGPT"}
+
+    def test_together_is_not_a_company_in_a_question_about_two_others(
+        self, named: PolicyStore,
+    ) -> None:
+        question = "Do Claude and ChatGPT share data together and with whom?"
+        assert self._companies(named, question) == {"Claude", "ChatGPT"}
+
+    @pytest.mark.parametrize(("question", "company"), [
+        ("Does chatgtp train on my chats?", "ChatGPT"),
+        ("Is midjurney allowed to sell my images?", "Midjourney"),
+        ("What is Gramarly's privacy policy?", "Grammarly"),
+        ("Does Eleven Labs keep my voice?", "ElevenLabs"),
+        ("Is notebook lm private?", "NotebookLM"),
+        ("Who owns videos made with Runway ML?", "Runway"),
+        ("Does Perplexty share my searches?", "Perplexity AI"),
+        ("Is deep seek safe for work?", "DeepSeek"),
+        ("Is Mem safe?", "Mem.ai"),
+        ("Is Miro safe?", "Miro AI"),
+        ("What does Adobe do with my files?", "Adobe Express"),
+    ])
+    def test_typos_and_short_names_are_found(
+        self, named: PolicyStore, question: str, company: str,
+    ) -> None:
+        assert self._companies(named, question) == {company}
+
+
 # ── Frontmatter parsing tests ──────────────────────────
 
 

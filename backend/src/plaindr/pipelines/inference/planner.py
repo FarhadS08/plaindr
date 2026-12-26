@@ -19,8 +19,6 @@ import json
 import logging
 import re
 
-import anthropic
-
 from plaindr.clients.policy_store import PolicyStore
 from plaindr.config import Settings
 from plaindr.models.policy import PolicyDocument
@@ -44,19 +42,15 @@ def plan_policies(
     """Ask Haiku to pick the most relevant policies for a general query.
 
     Returns up to ``max_sources`` PolicyDocuments, ordered by the model's
-    own ranking. Returns ``[]`` if the planner can't find anything
-    relevant or the call fails.
+    own ranking, or ``[]`` if nothing is relevant. A failed call raises
+    ``anthropic.APIError``: "nothing fits" would be the wrong answer then.
     """
     candidates = _candidate_pool(store, policy_type_filter)
     if not candidates:
         return []
 
     index_block = _format_index(candidates)
-    try:
-        urls = _ask_planner(question, index_block, settings, max_sources)
-    except anthropic.APIError:
-        logger.exception("Planner call failed — returning empty selection")
-        return []
+    urls = _ask_planner(question, index_block, settings, max_sources)
 
     by_url = {str(p.source_url): p for p in candidates}
     picked: list[PolicyDocument] = []

@@ -15,7 +15,12 @@ from plaindr.clients.policy_store import PolicyStore
 from plaindr.config import Settings
 from plaindr.models.policy import PolicyDocument
 from plaindr.pipelines.inference.claude import generate_answer, stream_answer
-from plaindr.pipelines.inference.documents import AnyDoc, RAGResponse, to_sources
+from plaindr.pipelines.inference.documents import (
+    AnyDoc,
+    RAGResponse,
+    RetrievalResult,
+    to_sources,
+)
 from plaindr.pipelines.inference.planner import plan_policies
 from plaindr.pipelines.inference.prompts import ANSWER_SYSTEM, build_answer_prompt
 from plaindr.pipelines.inference.user_documents import fetch_user_documents
@@ -112,27 +117,30 @@ def query(
             confidence="high",
         )
 
-    policies = select_sources(
-        question, settings, store, company_filter, policy_type_filter,
-        max_sources=MAX_SOURCES,
-        user_id=user_id,
-        organization_id=organization_id,
-    )
-    intent = infer_intent(policies, company_filter)
-
-    if not policies:
-        return RAGResponse(
-            answer="I couldn't find relevant policy information "
-            "to answer that question.",
-            sources=[],
-            intent=intent,
-            confidence="none",
-        )
-
-    sources = to_sources(policies)
-    confidence = "high" if len(policies) <= 5 else "medium"
-    prompt = build_answer_prompt(question, policies)
+    # Choosing the documents can call Claude too, so these are for the errors.
+    sources: list[RetrievalResult] = []
+    intent = "general"
     try:
+        policies = select_sources(
+            question, settings, store, company_filter, policy_type_filter,
+            max_sources=MAX_SOURCES,
+            user_id=user_id,
+            organization_id=organization_id,
+        )
+        intent = infer_intent(policies, company_filter)
+
+        if not policies:
+            return RAGResponse(
+                answer="I couldn't find relevant policy information "
+                "to answer that question.",
+                sources=[],
+                intent=intent,
+                confidence="none",
+            )
+
+        sources = to_sources(policies)
+        confidence = "high" if len(policies) <= 5 else "medium"
+        prompt = build_answer_prompt(question, policies)
         answer = generate_answer(prompt, settings, system=ANSWER_SYSTEM)
     except anthropic.RateLimitError:
         logger.warning("Anthropic rate limit hit for query")
