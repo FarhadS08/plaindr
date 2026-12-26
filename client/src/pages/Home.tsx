@@ -121,7 +121,7 @@ function TopNav({
 }) {
   return (
     <header className="sticky top-0 z-40 backdrop-blur-xl bg-background/70 border-b border-border/60">
-      <div className="container flex h-16 items-center justify-between gap-4">
+      <div className="container flex h-16 items-center justify-between gap-2 sm:gap-4">
         <Link href="/" className="flex items-center gap-2 shrink-0">
           <img
             src={
@@ -134,7 +134,7 @@ function TopNav({
           />
           <Badge
             variant="outline"
-            className="text-[10px] font-mono uppercase tracking-widest h-5 px-1.5"
+            className="hidden sm:inline-flex text-[10px] font-mono uppercase tracking-widest h-5 px-1.5"
           >
             beta
           </Badge>
@@ -169,7 +169,7 @@ function TopNav({
           </a>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
           {toggleTheme && (
             <Button
               variant="ghost"
@@ -188,7 +188,11 @@ function TopNav({
 
           <SignedOut>
             <SignInButton mode="modal">
-              <Button variant="ghost" size="sm" className="rounded-full">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="rounded-full max-[359px]:px-2"
+              >
                 Sign in
               </Button>
             </SignInButton>
@@ -198,7 +202,7 @@ function TopNav({
                 className="rounded-full bg-foreground text-background hover:bg-foreground/90"
               >
                 Start free
-                <ChevronRight className="w-3.5 h-3.5 ml-1" />
+                <ChevronRight className="w-3.5 h-3.5 ml-1 max-[359px]:hidden" />
               </Button>
             </SignUpButton>
           </SignedOut>

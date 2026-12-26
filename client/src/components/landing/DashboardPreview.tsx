@@ -29,9 +29,9 @@ export function DashboardPreview() {
       </div>
 
       {/* Dashboard layout */}
-      <div className="grid grid-cols-[180px_1fr] min-h-[420px]">
+      <div className="grid grid-cols-1 md:grid-cols-[180px_minmax(0,1fr)] min-h-[420px]">
         {/* Sidebar */}
-        <aside className="border-r border-border/60 bg-muted/20 py-4 px-2.5 space-y-0.5">
+        <aside className="hidden md:block border-r border-border/60 bg-muted/20 py-4 px-2.5 space-y-0.5">
           <SideItem icon={Activity} label="Overview" active />
           <SideItem icon={FileText} label="Policies" count={465} />
           <SideItem icon={Bell} label="Changes" count={12} accent />
@@ -53,7 +53,7 @@ export function DashboardPreview() {
         </aside>
 
         {/* Main */}
-        <main className="p-5 space-y-4">
+        <main className="min-w-0 p-5 space-y-4">
           {/* Search bar */}
           <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-background/60 border border-border/60">
             <Search className="w-3.5 h-3.5 text-muted-foreground" />
@@ -183,7 +183,7 @@ function StatTile({
       <p className="text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground mb-1.5">
         {label}
       </p>
-      <div className="flex items-baseline justify-between">
+      <div className="flex flex-wrap items-baseline justify-between">
         <span className="text-2xl font-semibold tabular-nums">{value}</span>
         <span
           className={[
@@ -229,11 +229,11 @@ function FeedRow({
       <span className="font-medium text-foreground/90 min-w-[72px]">
         {company}
       </span>
-      <span className="text-muted-foreground min-w-[110px] truncate">
+      <span className="hidden sm:inline text-muted-foreground min-w-[110px] truncate">
         {doc}
       </span>
       <span className="flex-1 truncate text-foreground/80">{change}</span>
-      <span className="text-muted-foreground text-[11px] tabular-nums">
+      <span className="shrink-0 text-muted-foreground text-[11px] tabular-nums">
         {time}
       </span>
     </div>
