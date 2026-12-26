@@ -7,6 +7,7 @@ import { Route, Router } from "wouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, retryUnlessNotFound } from "@/lib/api";
 import { getConversations } from "@/services/supabaseService";
+import DashboardPage from "./Dashboard";
 import DiffDetailPage from "./DiffDetail";
 import DiffsPage from "./Diffs";
 import PoliciesPage from "./Policies";
@@ -24,6 +25,9 @@ vi.mock("@/lib/supabase", () => ({
 vi.mock("@/components/dashboard/DashboardShell", () => ({
   DashboardShell: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock("@/components/dashboard/ProfileFitBadge", () => ({
+  ProfileFitBadge: () => null,
+}));
 
 const POLICY_URL = "https://acme.test/privacy";
 
@@ -31,6 +35,12 @@ const pages: Record<
   string,
   { page: () => ReactElement; route: string; path: string; key: unknown[] }
 > = {
+  Overview: {
+    page: DashboardPage,
+    route: "/dashboard",
+    path: "/dashboard",
+    key: ["overview-diffs"],
+  },
   Diffs: {
     page: DiffsPage,
     route: "/dashboard/diffs",
@@ -89,6 +99,12 @@ describe("when loading fails", () => {
     expect(html).not.toContain("No diffs to show");
     expect(html).not.toContain("Latest 0 diffs");
     expect(html).not.toContain("Nothing matches that filter");
+  });
+
+  it("Overview shows dashes instead of counting nothing", () => {
+    const html = renderFailed("Overview", serverError);
+    expect(html.match(/>—</g)).toHaveLength(3);
+    expect(html).not.toContain(">0<");
   });
 
   it.each([

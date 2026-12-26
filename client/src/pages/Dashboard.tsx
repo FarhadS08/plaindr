@@ -84,6 +84,8 @@ export default function DashboardPage() {
     };
   }, [diffs]);
 
+  const statsUnknown = loadingDiffs || diffsError;
+
   return (
     <DashboardShell crumbs={[{ label: "Overview" }]}>
       <div className="max-w-[1280px] mx-auto space-y-5">
@@ -101,17 +103,17 @@ export default function DashboardPage() {
             <StatTile
               icon={TrendingUp}
               label="This week"
-              value={loadingDiffs ? "—" : stats.diffsThisWeek}
+              value={statsUnknown ? "—" : stats.diffsThisWeek}
             />
             <StatTile
               icon={Building2}
               label="Movers · 7d"
-              value={loadingDiffs ? "—" : stats.moversThisWeek}
+              value={statsUnknown ? "—" : stats.moversThisWeek}
             />
             <StatTile
               icon={Flame}
               label="High + critical · 30d"
-              value={loadingDiffs ? "—" : stats.highRiskThisMonth}
+              value={statsUnknown ? "—" : stats.highRiskThisMonth}
               tone={stats.highRiskThisMonth > 0 ? "warn" : undefined}
             />
           </div>
