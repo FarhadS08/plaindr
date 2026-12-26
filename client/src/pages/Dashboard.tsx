@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { api } from "@/lib/api";
+import { LoadError } from "@/components/LoadError";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  AlertTriangle,
   ArrowUpRight,
   Building2,
   Flame,
@@ -39,8 +39,8 @@ export default function DashboardPage() {
   // staying cheap — the in-memory diff store returns instantly.
   const {
     data: diffs = [],
-    isLoading: loadingDiffs,
-    isError: diffsError,
+    isPending: loadingDiffs,
+    isLoadingError: diffsError,
     refetch: refetchDiffs,
   } = useQuery({
     queryKey: ["overview-diffs"],
@@ -136,24 +136,7 @@ export default function DashboardPage() {
           <ArrowUpRight className="h-3.5 w-3.5 text-primary group-hover:translate-x-0.5 transition-transform shrink-0" />
         </Link>
 
-        {diffsError && (
-          <div className="rounded-lg border border-border bg-card p-8 text-center">
-            <AlertTriangle className="h-5 w-5 text-amber-500 mx-auto mb-2" />
-            <p className="text-sm font-medium mb-1">
-              Couldn't reach the Plaindr API
-            </p>
-            <p className="text-xs text-muted-foreground mb-3">
-              The backend may be warming up. Retry in a moment.
-            </p>
-            <button
-              type="button"
-              onClick={() => refetchDiffs()}
-              className="text-xs font-medium text-primary hover:underline"
-            >
-              Retry
-            </button>
-          </div>
-        )}
+        {diffsError && <LoadError onRetry={() => refetchDiffs()} />}
 
         {loadingDiffs ? (
           <OverviewSkeleton />

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { PolicyCard } from "@/components/dashboard/PolicyCard";
+import { LoadError } from "@/components/LoadError";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,7 +24,12 @@ export default function PoliciesPage() {
   const [activeType, setActiveType] = useState<string | null>(null);
   const [activeCompanyId, setActiveCompanyId] = useState<string | null>(null);
 
-  const { data: policies, isLoading: loadingPolicies } = useQuery({
+  const {
+    data: policies,
+    isPending: loadingPolicies,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey: ["policies"],
     queryFn: api.listPolicies,
   });
@@ -172,7 +178,9 @@ export default function PoliciesPage() {
           </div>
         )}
 
-        {!loadingPolicies && grouped.length === 0 && (
+        {isLoadingError && <LoadError onRetry={() => refetch()} />}
+
+        {policies && grouped.length === 0 && (
           <div className="border border-border bg-card p-10 text-center">
             <p className="text-sm font-medium">Nothing matches that filter.</p>
             <p className="text-xs text-muted-foreground mt-1">

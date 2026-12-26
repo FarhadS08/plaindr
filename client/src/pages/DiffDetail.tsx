@@ -3,12 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DiffViewer } from "@/components/dashboard/DiffViewer";
 import { AnalysisPanel } from "@/components/dashboard/AnalysisPanel";
+import { LoadError } from "@/components/LoadError";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   api,
   encodeSourceUrlForRoute,
+  isNotFound,
+  retryUnlessNotFound,
 } from "@/lib/api";
 import {
   formatAbsoluteDate,
@@ -24,10 +27,17 @@ export default function DiffDetailPage() {
   const [, params] = useRoute("/dashboard/diffs/:id");
   const diffId = params?.id ?? "";
 
-  const { data: diff, isLoading } = useQuery({
+  const {
+    data: diff,
+    isPending,
+    isLoadingError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["diff", diffId],
     queryFn: () => api.getDiff(diffId),
     enabled: !!diffId,
+    retry: retryUnlessNotFound,
   });
 
   const { data: company } = useQuery({
@@ -47,7 +57,7 @@ export default function DiffDetailPage() {
       ]}
       flush
     >
-      {isLoading && (
+      {isPending && (
         <div className="max-w-[1400px] mx-auto px-4 md:px-6 lg:px-8 py-6 space-y-4">
           <Skeleton className="h-8 w-2/3" />
           <Skeleton className="h-4 w-1/3" />
@@ -58,7 +68,20 @@ export default function DiffDetailPage() {
         </div>
       )}
 
-      {!isLoading && diff && (
+      {isLoadingError && (
+        <div className="max-w-[1400px] mx-auto px-4 md:px-6 lg:px-8 py-6">
+          {isNotFound(error) ? (
+            <LoadError
+              title="This change couldn't be found"
+              hint="It may have been removed, or the link is wrong."
+            />
+          ) : (
+            <LoadError onRetry={() => refetch()} />
+          )}
+        </div>
+      )}
+
+      {diff && (
         <div className="max-w-[1400px] mx-auto px-4 md:px-6 lg:px-8 py-6 space-y-5">
           <header className="flex items-start gap-4">
             <div

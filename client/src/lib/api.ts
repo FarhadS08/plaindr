@@ -158,6 +158,25 @@ function errorDetail(body: string): string {
   return body;
 }
 
+/** A response from the API that isn't a success. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/** React Query's three retries, but none for something that doesn't exist. */
+export function retryUnlessNotFound(failures: number, error: unknown): boolean {
+  return !isNotFound(error) && failures < 3;
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit & { timeoutMs?: number },
@@ -179,8 +198,9 @@ async function request<T>(
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      throw new Error(
+      throw new ApiError(
         `Plaindr API ${res.status} ${res.statusText} at ${path}${body ? `: ${body}` : ""}`,
+        res.status,
       );
     }
     return (await res.json()) as T;

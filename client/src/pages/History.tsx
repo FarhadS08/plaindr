@@ -35,7 +35,7 @@ import {
   XCircle
 } from "lucide-react";
 import { Link } from "wouter";
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 import { useTheme } from "@/contexts/ThemeContext";
 import { trpc } from "@/lib/trpc";
 import {
@@ -55,6 +55,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import * as supabaseService from "@/services/supabaseService";
+import { LoadError } from "@/components/LoadError";
 import { TagSelector } from "@/components/TagSelector";
 import { TagBadge, TAG_COLORS, type Tag } from "@/components/TagBadge";
 import {
@@ -72,6 +73,7 @@ export default function History() {
   const [conversations, setConversations] = useState<supabaseService.Conversation[]>([]);
   const [messages, setMessages] = useState<supabaseService.Message[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -161,26 +163,28 @@ export default function History() {
   });
 
   // Fetch conversations when authenticated
-  useEffect(() => {
-    async function fetchConversations() {
-      if (!isAuthenticated || !user) {
-        setIsLoading(false);
-        return;
-      }
-
-      setIsLoading(true);
-      try {
-        const convs = await supabaseService.getConversations(user.id);
-        setConversations(convs);
-      } catch (error) {
-        console.error('Failed to fetch conversations:', error);
-      } finally {
-        setIsLoading(false);
-      }
+  const fetchConversations = useCallback(async () => {
+    if (!isAuthenticated || !user) {
+      setIsLoading(false);
+      return;
     }
 
-    fetchConversations();
+    setIsLoading(true);
+    setLoadFailed(false);
+    try {
+      const convs = await supabaseService.getConversations(user.id);
+      setConversations(convs);
+    } catch (error) {
+      console.error('Failed to fetch conversations:', error);
+      setLoadFailed(true);
+    } finally {
+      setIsLoading(false);
+    }
   }, [isAuthenticated, user]);
+
+  useEffect(() => {
+    fetchConversations();
+  }, [fetchConversations]);
 
   // Get the base list of conversations (filtered by tag or all)
   const baseConversations = selectedTagFilter && filteredByTag ? filteredByTag : conversations;
@@ -664,6 +668,14 @@ export default function History() {
                       {[1, 2, 3].map((i) => (
                         <div key={i} className="h-16 rounded-xl bg-muted/30 animate-pulse" />
                       ))}
+                    </div>
+                  ) : loadFailed && conversations.length === 0 ? (
+                    <div className="p-3">
+                      <LoadError
+                        title="Your conversations couldn't be loaded"
+                        hint="Retry in a moment."
+                        onRetry={fetchConversations}
+                      />
                     </div>
                   ) : filteredConversations.length === 0 ? (
                     <div className="p-6 text-center text-muted-foreground">
