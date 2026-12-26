@@ -111,6 +111,9 @@ _STOP_WORDS: frozenset[str] = frozenset({
     "say", "says", "mention", "mentions", "tell", "tells", "know",
     "month", "year", "week", "today", "recently",
     "all", "any", "as", "at", "if", "so",
+    # Ordinary words one or two letters away from a company's name.
+    "board", "canvas", "deeply", "grammar", "linear", "metal", "micro",
+    "notebook", "synthesis",
 })
 
 # Everyday words that are part of a company's name or address. They mean the

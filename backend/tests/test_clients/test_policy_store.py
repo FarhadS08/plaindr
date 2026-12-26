@@ -489,6 +489,10 @@ class TestCompaniesInAQuestion:
         "How do I stay in line with GDPR?",
         "Is it bad to upload my passport?",
         "Can I generate Harry Potter images?",
+        "Does the tool check my grammar?",
+        "Can I share my notebook?",
+        "Can I print AI art on canvas?",
+        "Does the board of directors see my data?",
     ])
     def test_everyday_words_are_not_companies(
         self, named: PolicyStore, question: str,
