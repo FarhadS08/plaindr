@@ -1,7 +1,7 @@
 """Tests for the in-memory PolicyStore backed by Supabase Storage."""
 
 import logging
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from unittest.mock import MagicMock
 from uuid import UUID
 

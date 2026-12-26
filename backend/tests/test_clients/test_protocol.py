@@ -2,12 +2,7 @@
 
 from unittest.mock import MagicMock
 
-from plaindr.clients.protocol import (
-    AgentProtocol,
-    HybridScraper,
-    ScraperProtocol,
-    UrlDiscoveryProtocol,
-)
+from plaindr.clients.protocol import HybridScraper
 
 
 class TestScraperProtocolConformance:

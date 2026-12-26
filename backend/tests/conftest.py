@@ -1,14 +1,28 @@
 """Shared fixtures for the Plaindr test suite."""
 
+import os
 from datetime import date, datetime
 from uuid import UUID
 
 import pytest
 
+from plaindr.config import Settings
 from plaindr.models.company import CompanyDocument
 from plaindr.models.policy import PolicyDocument
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
 from plaindr.utils.hashing import md5_hash
+
+# ── Settings ─────────────────────────────────────────────
+
+# Tests never read the developer's .env or real keys from the shell, so they
+# pass on any machine and can't reach a live service. Set on import because
+# the first test module may already create the app.
+Settings.model_config["env_file"] = None
+for _name in Settings.model_fields:
+    for _variable in (_name, _name.upper()):
+        os.environ.pop(_variable, None)
+os.environ["SUPABASE_URL"] = "https://example.supabase.co"
+os.environ["SUPABASE_SERVICE_KEY"] = "test-only-not-a-key"
 
 # ── Stable UUIDs for deterministic tests ─────────────────
 

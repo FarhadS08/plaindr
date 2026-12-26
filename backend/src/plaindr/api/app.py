@@ -69,8 +69,12 @@ def create_app() -> FastAPI:
     app.include_router(user_policies.router, prefix="/api")
 
     @app.get("/health")
-    def _health() -> dict:
-        """Railway health check — lightweight readiness signal."""
+    async def _health() -> dict:
+        """Railway health check — lightweight readiness signal.
+
+        Async on purpose: plain functions share a thread pool that fills up
+        with requests waiting for the PolicyStore during startup.
+        """
         return {"status": "ok"}
 
     return app

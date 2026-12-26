@@ -199,9 +199,7 @@ def _row_visible_to_caller(
     if row.get("user_id") == caller_user_id:
         return True
     org_id = row.get("organization_id")
-    if org_id and table.is_org_member(caller_user_id, str(org_id)):
-        return True
-    return False
+    return bool(org_id and table.is_org_member(caller_user_id, str(org_id)))
 
 
 def _assert_owned_storage_path(row: dict[str, Any], storage_path: str) -> None:
@@ -688,7 +686,7 @@ def _ensure_company(
     category: str,
     main_url: str,
     origin_user_id: str,
-) -> "CompanyDocument":
+) -> CompanyDocument:
     """Return the matching company, or create + persist a new one."""
     from urllib.parse import urlparse
 
@@ -782,7 +780,9 @@ def ingest_stream(
     # Same-domain guard — reject before streaming begins.
     base = _registrable_domain(urlparse(body.company.main_url).netloc)
     if not base:
-        raise HTTPException(400, "Could not determine registrable domain for company URL")
+        raise HTTPException(
+            400, "Could not determine registrable domain for company URL"
+        )
     for p in body.policies:
         if _registrable_domain(urlparse(p.url).netloc) != base:
             raise HTTPException(400, f"Policy URL {p.url} is not on {base}")
@@ -798,7 +798,10 @@ def ingest_stream(
                 body.company.main_url, origin_user_id=user_id,
             )
         except Exception:
-            logger.exception("ingest-stream: _ensure_company failed for %s", body.company.main_url)
+            logger.exception(
+                "ingest-stream: _ensure_company failed for %s",
+                body.company.main_url,
+            )
             yield _event(
                 {"type": "error", "message": "Failed to resolve company"}
             )

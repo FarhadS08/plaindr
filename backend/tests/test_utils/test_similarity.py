@@ -26,7 +26,9 @@ def test_the_homepage_is_not() -> None:
 
 
 def test_menus_around_the_text_do_not_matter() -> None:
-    menu = "\n".join(f"- [Product {n}](https://a.com/{n}) Try it now" for n in range(200))
+    menu = "\n".join(
+        f"- [Product {n}](https://a.com/{n}) Try it now" for n in range(200)
+    )
     assert same_document(f"{menu}\n\n{TERMS}", TERMS)
 
 
