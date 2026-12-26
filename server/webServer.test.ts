@@ -87,6 +87,8 @@ describe("request bodies", () => {
         body: new Uint8Array(gzipSync("{}")),
       });
       expect(res.status).toBe(415);
+      // Our own answer: the body was refused before it reached the API.
+      expect(await res.json()).toEqual({ error: "Bad request" });
     },
   );
 });
