@@ -16,6 +16,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { revealOnHover } from "@/lib/revealOnHover";
 import { cn } from "@/lib/utils";
 
 /** A saved conversation in the list on the history page. */
@@ -106,7 +107,9 @@ export function ConversationRow({
             </span>
           </button>
 
-          <div className="flex items-center gap-0.5 pr-3 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+          <div
+            className={cn("flex items-center gap-0.5 pr-3", revealOnHover)}
+          >
             <RowAction label="Edit title" onClick={onEdit}>
               <Pencil className="w-3 h-3 text-muted-foreground" />
             </RowAction>

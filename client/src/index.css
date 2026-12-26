@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
+/* Laptops with a touch screen count too, although their mouse can hover. */
+@custom-variant touch (@media (hover: none), (any-pointer: coarse));
 
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);

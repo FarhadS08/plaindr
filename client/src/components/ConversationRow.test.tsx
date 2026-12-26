@@ -65,4 +65,16 @@ describe("ConversationRow", () => {
     }
     expect(html).toContain("group-focus-within:opacity-100");
   });
+
+  it("shows its actions on touch screens, where nothing can hover", () => {
+    expect(render()).toContain("touch:opacity-100");
+  });
+
+  it("lets no tap reach its actions while they are hidden", () => {
+    const html = render();
+    expect(html).toMatch(/\bopacity-0 pointer-events-none\b/);
+    for (const shown of ["touch", "group-hover", "group-focus-within"]) {
+      expect(html).toContain(`${shown}:pointer-events-auto`);
+    }
+  });
 });
