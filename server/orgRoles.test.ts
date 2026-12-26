@@ -83,7 +83,7 @@ it("a member or someone from outside can do neither", async () => {
   expect(writes).toEqual([]);
 });
 
-it("the members page offers changes only where the server allows them", () => {
+it("the rule that server and members page share", () => {
   expect(canManageMember("admin", "member")).toBe(true);
   expect(canManageMember("admin", "admin")).toBe(false);
   expect(canManageMember("admin", "owner")).toBe(false);

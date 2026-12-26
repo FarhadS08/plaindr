@@ -111,27 +111,30 @@ function MembersCard({ orgId, role }: { orgId: string; role: Role }) {
                         )}
                       </SelectContent>
                     </Select>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="icon" variant="ghost" className="h-8 w-8">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() =>
-                            removeMember.mutate({
-                              organization_id: orgId,
-                              user_id: m.user_id,
-                            })
-                          }
-                          className="text-destructive focus:text-destructive"
-                        >
-                          <UserMinus className="h-4 w-4 mr-2" />
-                          Remove
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    {/* An owner can only leave; the server refuses to remove one. */}
+                    {m.role !== "owner" && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button size="icon" variant="ghost" className="h-8 w-8">
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onClick={() =>
+                              removeMember.mutate({
+                                organization_id: orgId,
+                                user_id: m.user_id,
+                              })
+                            }
+                            className="text-destructive focus:text-destructive"
+                          >
+                            <UserMinus className="h-4 w-4 mr-2" />
+                            Remove
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </div>
                 )}
               </div>
