@@ -8,8 +8,6 @@ test.use({
   hasTouch: true,
 });
 
-// The library is missing because its top bar is wider than the screen today.
-// Add it here once it fits.
 const PAGES = [
   { path: "/", shows: /read ai policy/i },
   { path: "/dashboard", shows: /policy pulse/i },
@@ -18,6 +16,7 @@ const PAGES = [
     path: `/dashboard/policies/${encodeURIComponent(novachatPrivacy.source_url)}`,
     shows: novachatPrivacy.title,
   },
+  { path: "/dashboard/library", shows: /library isn't available/i },
   { path: `/dashboard/diffs/${retentionChange.id}`, shows: /v1.*v2/ },
 ];
 
