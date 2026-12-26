@@ -781,6 +781,10 @@ class PolicyStore:
         q_lower = question.lower()
         for ptype, keywords in POLICY_TYPE_KEYWORDS.items():
             for kw in keywords:
+                # "tos" is also inside "photos". The others may match part
+                # of a word, as in "services" and "agreements".
+                if kw == "tos" and not self._word_boundary_match(q_lower, kw):
+                    continue
                 if kw in q_lower:
                     return ptype
         return None

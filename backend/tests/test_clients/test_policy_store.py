@@ -373,6 +373,29 @@ class TestSelectPolicies:
         assert COMPANY_B_ID in first_four
 
 
+class TestPolicyTypeInAQuestion:
+    @pytest.mark.parametrize(("question", "types"), [
+        ("What does Acme Corp do with my photos?", {"privacy", "tos"}),
+        ("What do Acme Corp's ToS say?", {"tos"}),
+        ("Who owns my photos under the TOS of Acme Corp?", {"tos"}),
+        ("Which services does Acme Corp offer?", {"tos"}),
+    ])
+    def test_photos_are_not_terms_of_service(
+        self, mock_storage: MagicMock, mock_settings: MagicMock,
+        question: str, types: set[str],
+    ) -> None:
+        mock_storage.download_all_policies.return_value = {
+            f"{kind}.md": _build_policy_md(
+                f"https://acme.example.com/{kind}", "Acme Corp", COMPANY_A_ID,
+                kind, f"{_CONTENT_A} {kind}",
+            )
+            for kind in ("privacy", "tos")
+        }
+        store = PolicyStore(mock_storage, mock_settings)
+        store.load()
+        assert {p.policy_type for p in store.select_policies(question)} == types
+
+
 # ── Recognising companies in a question ────────────────
 
 
