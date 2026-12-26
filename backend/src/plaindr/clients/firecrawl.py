@@ -13,9 +13,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
+import requests
 from firecrawl import FirecrawlApp
-from firecrawl.v2.utils.error_handler import PaymentRequiredError
+from firecrawl.v2.utils.error_handler import FirecrawlError, PaymentRequiredError
 from pydantic import BaseModel
+from urllib3.exceptions import ReadTimeoutError
 
 from plaindr.clients._shared import (
     COOKIE_SELECTORS,
@@ -48,6 +50,28 @@ def _credits_checked() -> Iterator[None]:
         yield
     except PaymentRequiredError as e:
         raise OutOfCreditsError("Firecrawl has no credits left") from e
+
+
+def _is_timeout(error: Exception) -> bool:
+    """Whether a request to Firecrawl got no answer, or no full one, in time."""
+    if isinstance(error, FirecrawlError):
+        return error.status_code in (408, 504)
+    # requests reports an answer that stops halfway as a lost connection
+    cut_off = isinstance(error, requests.ConnectionError) and any(
+        isinstance(arg, ReadTimeoutError) for arg in error.args
+    )
+    return cut_off or isinstance(error, requests.Timeout)
+
+
+@contextmanager
+def _agent_timeouts_checked() -> Iterator[None]:
+    """Turn a timeout into the error that isn't retried: the job may be running."""
+    try:
+        yield
+    except Exception as e:
+        if _is_timeout(e):
+            raise AgentTimeoutError("Firecrawl didn't answer in time") from e
+        raise
 
 
 class PolicyExtraction(BaseModel):
@@ -244,7 +268,8 @@ class FirecrawlClient:
         This is the most expensive tier — used only when simpler
         approaches return empty or insufficient content.
 
-        Raises AgentTimeoutError if the job takes longer than two minutes.
+        Raises AgentTimeoutError if the job takes longer than two minutes or
+        Firecrawl doesn't answer a request in time.
         """
         prompt = (
             f"Navigate to this page and find the {policy_type} policy document. "
@@ -254,7 +279,7 @@ class FirecrawlClient:
             "all headings, sections, and legal text. Do not summarize."
         )
         logger.info("Spark agent navigating %s for %s policy", url, policy_type)
-        with _credits_checked():
+        with _credits_checked(), _agent_timeouts_checked():
             job = self._agent_app.agent(
                 urls=[url],
                 prompt=prompt,

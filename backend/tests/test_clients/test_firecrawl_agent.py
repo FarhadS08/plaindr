@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
+from urllib3.exceptions import ReadTimeoutError
 
 from plaindr.clients.firecrawl import FirecrawlClient
 from plaindr.pipelines.feature.csv_loader import ScrapingTask
@@ -55,6 +57,38 @@ def test_no_request_waits_forever(firecrawl) -> None:
     _escalate(firecrawl)
     for call in (*firecrawl.start.call_args_list, *firecrawl.poll.call_args_list):
         assert call.kwargs["timeout"] is not None
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [
+        requests.ReadTimeout(),
+        requests.ConnectTimeout(),
+        # How requests reports an answer that stops halfway
+        requests.ConnectionError(ReadTimeoutError(None, URL, "Read timed out.")),
+        SimpleNamespace(ok=False, status_code=408, json=dict),
+        SimpleNamespace(ok=False, status_code=504, json=dict),
+    ],
+    ids=["read", "connect", "body", "408", "504"],
+)
+def test_a_request_that_times_out_starts_no_second_job(firecrawl, timeout) -> None:
+    firecrawl.poll.side_effect = [timeout] * 9
+    result = _escalate(firecrawl)
+    assert firecrawl.start.call_count == 1
+    assert (result.success, result.tier_used) == (True, 3)
+
+
+def test_a_start_that_times_out_is_not_repeated_by_us(firecrawl) -> None:
+    """The library itself sends a request up to three times."""
+    firecrawl.start.side_effect = requests.ReadTimeout()
+    assert _escalate(firecrawl).tier_used == 3
+    assert firecrawl.start.call_count == 3
+
+
+def test_a_refused_connection_is_tried_again(firecrawl) -> None:
+    firecrawl.start.side_effect = requests.ConnectionError("refused")
+    assert _escalate(firecrawl).tier_used == 3
+    assert firecrawl.start.call_count == 9
 
 
 def test_a_finished_job_returns_the_policy(firecrawl) -> None:
