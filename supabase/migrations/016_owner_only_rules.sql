@@ -6,8 +6,13 @@
 --      admin. Everybody can still leave on their own.
 --   2. Only an owner edits the profile columns of an organization. Admins can
 --      still rename it. Nobody changes its slug or creator.
---   3. Somebody who stops being an admin can't come back as one with an old
---      invite link: the organization's unused admin invites are deleted then.
+--   3. Somebody who stops being an admin can't come back with an old invite:
+--      the organization's unused invite links and admin invites are deleted
+--      then. Invites to an email address for ordinary members stay.
+--   4. A member always has an id. An empty one would match everybody who isn't
+--      signed in.
+--   5. A membership never moves to another person or organization. That would
+--      go around the guards for the last owner and for invites.
 --
 -- Run it after 013. If 013 is ever run again, run this again too. Safe to run
 -- more than once, and running it changes no data.
@@ -17,8 +22,15 @@
 -- files), then
 --   drop trigger trg_owner_only_org_profile on organizations;
 --   drop trigger trg_drop_admin_invites on organization_members;
+--   drop trigger trg_membership_stays on organization_members;
+--   alter table organization_members drop constraint organization_members_has_user;
 
 begin;
+
+alter table organization_members
+  drop constraint if exists organization_members_has_user;
+alter table organization_members
+  add constraint organization_members_has_user check (user_id <> '');
 
 -- `using` looks at the row as it is, `with check` at the row as it will be.
 drop policy if exists "admins update non-owner" on organization_members;
@@ -44,8 +56,8 @@ create or replace function _owner_only_org_profile()
   returns trigger language plpgsql security definer
   set search_path = public as $$
 begin
-  -- Empty for the SQL editor and the server's own key.
-  if current_user_id() = '' then
+  -- The SQL editor has no role here, and the server's own key has this one.
+  if coalesce(auth.role(), '') in ('', 'service_role') then
     return new;
   end if;
   if (new.slug, new.created_by) is distinct from (old.slug, old.created_by) then
@@ -70,8 +82,26 @@ create trigger trg_owner_only_org_profile
   before update on organizations
   for each row execute function _owner_only_org_profile();
 
+create or replace function _membership_stays()
+  returns trigger language plpgsql
+  set search_path = public as $$
+begin
+  raise exception 'a membership can''t move to another person or organization'
+    using errcode = '42501';
+end;
+$$;
+
+drop trigger if exists trg_membership_stays on organization_members;
+create trigger trg_membership_stays
+  before update on organization_members
+  for each row
+  when ((new.organization_id, new.user_id)
+        is distinct from (old.organization_id, old.user_id))
+  execute function _membership_stays();
+
 -- Invites don't reliably say who made them, and every admin can read them, so
--- all unused admin invites of the organization go.
+-- all unused admin invites of the organization go. So do open links, which
+-- would let somebody who is removed come back as a member.
 create or replace function _drop_admin_invites()
   returns trigger language plpgsql security definer
   set search_path = public as $$
@@ -80,8 +110,8 @@ begin
      and (tg_op = 'DELETE' or new.role = 'member') then
     delete from org_invites
       where organization_id = old.organization_id
-        and role = 'admin'
-        and accepted_at is null;
+        and accepted_at is null
+        and (role = 'admin' or email is null);
   end if;
   return null;
 end;
