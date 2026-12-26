@@ -122,6 +122,9 @@ _EVERYDAY_NAMES: frozenset[str] = frozenset({
     "beautiful", "box", "character", "consensus", "copy", "get", "imagine",
     "remove", "together", "workspace", "you",
 })
+# Of these, the ones that quotes or capitals do not turn into a name: "Copy" can
+# be a button.
+_EVERYDAY_VERBS: frozenset[str] = frozenset({"copy", "get", "imagine", "remove", "you"})
 
 
 class PolicyStore:
@@ -715,8 +718,25 @@ class PolicyStore:
 
     @staticmethod
     def _written_as_name(question: str, word: str) -> bool:
-        """True if the word has a capital letter without starting a sentence."""
-        return bool(re.search(rf"(?<=[a-z,] ){word.capitalize()}\b", question))
+        """True if the question writes an everyday word as a name.
+
+        That is a capital letter inside a sentence, or for words that are no
+        verbs also: quotes or brackets around it, all capitals after "is" or
+        "does", and a policy named after it at the start ("Box privacy policy").
+        """
+        name = word.capitalize()
+        if re.search(rf"[a-z,] {name}\b", question):
+            return True
+        if word in _EVERYDAY_VERBS:
+            return False
+        return bool(
+            re.search(
+                rf"[a-z,] [\"'“‘(\[]{name}\b"
+                rf"|\b(?:[Ii]s|[Dd]oes) {word.upper()}\b"
+                rf"|^(?i:{word} (?:privacy policy|security policy|terms of))\b",
+                question,
+            )
+        )
 
     def _fuzzy_company_match(
         self, question: str

@@ -493,6 +493,10 @@ class TestCompaniesInAQuestion:
         "Can I share my notebook?",
         "Can I print AI art on canvas?",
         "Does the board of directors see my data?",
+        "What does the “Copy” button store?",
+        "PLEASE DO NOT COPY MY DATA",
+        "Can I REMOVE my chats?",
+        "Copy privacy policy text into my own site?",
     ])
     def test_everyday_words_are_not_companies(
         self, named: PolicyStore, question: str,
@@ -503,6 +507,10 @@ class TestCompaniesInAQuestion:
         ("How do I get my data deleted from ChatGPT?", "ChatGPT"),
         ("Can I remove my data from Claude?", "Claude"),
         ("Who owns the copy I generate with Jasper?", "Jasper"),
+        ("Who owns the copy, Jasper or me?", "Jasper"),
+        ("Can I open ChatGPT and copy my chats?", "ChatGPT"),
+        ("If I leave Claude and remove my account, what is kept?", "Claude"),
+        ("Does ChatGPT, you know, sell data?", "ChatGPT"),
     ])
     def test_only_the_named_company_is_found(
         self, named: PolicyStore, question: str, company: str,
@@ -524,6 +532,11 @@ class TestCompaniesInAQuestion:
         ("What does Together do with my data?", {"Together AI"}),
         ("Compare Character AI and Canva", {"Character.AI", "Canva"}),
         ("Is Consensus private?", {"Consensus"}),
+        ("Box privacy policy", {"Box AI"}),
+        ("Together terms of service", {"Together AI"}),
+        ("Is BOX safe?", {"Box AI"}),
+        ('Does "Box" keep files?', {"Box AI"}),
+        ("Does (Box) keep files?", {"Box AI"}),
     ])
     def test_a_company_named_after_an_everyday_word_is_found(
         self, named: PolicyStore, question: str, companies: set[str],
