@@ -1,0 +1,234 @@
+# Decides whether a pull request may replace what is live. Merging to main
+# deploys, so "Better than before" is meant to be a required check.
+#
+# The build that is measured is the pull request already merged into main; it
+# is compared with main as it is now. Both are measured in the same job, one
+# after the other, so their timings come from the same machine.
+#
+# A pull request can't loosen the rules it is judged by: once main contains
+# scripts/quality, main's copy measures and compares, with main's ruff rules.
+# This does NOT protect against a pull request that
+#   - changes this workflow file, which GitHub takes from the pull request, or
+#     other parts of the checks. guarded-files.yml runs from main and notices.
+#   - removes assertions from its own tests, or contains code that, while being
+#     tested, tampers with its own numbers. Only reading the change shows that.
+# The comparing job runs none of the pull request's code, except in the one
+# that first adds scripts/quality.
+
+name: Quality
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  measure:
+    name: Measure ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [website, backend, speed, browser]
+    env:
+      PART: ${{ matrix.part }}
+      TOOLS: ${{ contains(fromJSON('["website", "browser"]'), matrix.part) && 'pnpm' || 'uv' }}
+    steps:
+      - name: Get the proposed build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          fetch-depth: 2 # the merge and main, its first parent
+          persist-credentials: false
+
+      - name: Get the current build and pick the rules
+        id: rules
+        run: |
+          git -C head worktree add --detach ../base HEAD^1
+          if [ -f base/scripts/quality/compare.mjs ]; then rules=base; else rules=head; fi
+          echo "from=$rules" >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        if: env.TOOLS == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: head/package.json
+          cache: true
+          cache_dependency_path: head/pnpm-lock.yaml
+
+      - name: Set up uv
+        if: env.TOOLS == 'uv'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.9.18
+          enable-cache: true
+          cache-dependency-glob: head/backend/uv.lock
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+
+      - name: Test the scripts behind the checks
+        if: matrix.part == 'website'
+        working-directory: head
+        run: node --test "scripts/**/*.test.mjs"
+
+      - name: Install packages
+        run: |
+          for build in base head; do
+            case "$TOOLS" in
+              pnpm) (cd "$build" && pnpm install --frozen-lockfile) ;;
+              uv) (cd "$build/backend" && uv sync --frozen) ;;
+            esac
+          done
+
+      # A failing journey must not stop this step: it is counted, and the
+      # comparison refuses it. The current build may not have the suite yet.
+      - name: Run the browser suite
+        if: matrix.part == 'browser'
+        run: |
+          mkdir -p browser
+          for build in base head; do
+            (
+              cd "$build"
+              if [ ! -d node_modules/@playwright/test ]; then exit 0; fi
+              pnpm exec playwright install --with-deps chromium
+              QUALITY_BROWSER_OUT="$GITHUB_WORKSPACE/browser/$build.json" \
+                pnpm run --if-present test:browser || echo "::warning::The browser suite of $build failed"
+            )
+          done
+
+      - name: Measure both builds
+        env:
+          RULES: ${{ steps.rules.outputs.from }}
+        run: |
+          mkdir -p measurements
+          for build in base head; do
+            node "$RULES/scripts/quality/measure.mjs" \
+              --part "$PART" \
+              --checkout "$build" \
+              --browser-metrics "browser/$build.json" \
+              --out "measurements/$build-$PART.json"
+          done
+
+      - name: Hand over the numbers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measurements-${{ matrix.part }}
+          path: measurements/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The tests run the backend with its development packages. Production doesn't
+  # have those, so start it once exactly as Railway does.
+  image:
+    name: Start the backend image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Get the proposed build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge and main, its first parent
+          persist-credentials: false
+
+      - name: See if the backend changed
+        id: backend
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- backend; then changed=false; else changed=true; fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        if: steps.backend.outputs.changed == 'true'
+        run: docker build --tag backend backend
+
+      - name: Start it and wait for an answer
+        if: steps.backend.outputs.changed == 'true'
+        run: |
+          docker run --detach --name backend --publish 8000:8000 \
+            --env PORT=8000 \
+            --env SUPABASE_URL=https://example.supabase.co \
+            --env SUPABASE_SERVICE_KEY=test-only-not-a-key \
+            backend
+          if ! curl --silent --show-error --fail --retry 30 --retry-delay 2 \
+            --retry-all-errors http://localhost:8000/health; then
+            docker logs backend
+            exit 1
+          fi
+
+  compare:
+    name: Better than before
+    needs: [measure, image]
+    # Without this, a failed or cancelled measurement would skip this job, and
+    # GitHub accepts a skipped job as a passed check.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every earlier job must have succeeded
+        env:
+          MEASURE: ${{ needs.measure.result }}
+          IMAGE: ${{ needs.image.result }}
+        run: |
+          if [ "$MEASURE" != success ] || [ "$IMAGE" != success ]; then
+            echo "::error::Measuring ended with: $MEASURE, starting the backend image with: $IMAGE"
+            exit 1
+          fi
+
+      - name: Get the proposed build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          fetch-depth: 0 # the messages of all commits in the pull request
+          persist-credentials: false
+
+      - name: Get the current build and pick the rules
+        id: rules
+        run: |
+          git -C head worktree add --detach ../base HEAD^1
+          if [ -f base/scripts/quality/compare.mjs ]; then rules=base; else rules=head; fi
+          echo "from=$rules" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+
+      - name: Collect the numbers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: measurements-*
+          path: measurements
+          merge-multiple: true
+
+      - name: Compare
+        env:
+          RULES: ${{ steps.rules.outputs.from }}
+        run: |
+          git -C head log HEAD^1..HEAD --format=%B > messages.txt
+          options=()
+          # Main from before this check has no browser suite and no coverage.
+          if [ "$RULES" = head ]; then options+=(--first-comparison); fi
+          files=()
+          for part in website backend speed browser; do
+            files+=(--base "measurements/base-$part.json" --head "measurements/head-$part.json")
+          done
+          node "$RULES/scripts/quality/compare.mjs" "${files[@]}" \
+            --branch "$GITHUB_HEAD_REF" \
+            --messages messages.txt \
+            --report "$GITHUB_STEP_SUMMARY" \
+            "${options[@]}"
