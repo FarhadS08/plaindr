@@ -25,7 +25,7 @@ export function SEO({
   robots = 'index, follow',
   canonical,
   ogType = 'website',
-  ogImage = '/og-image.png',
+  ogImage = 'https://plaindr.com/og-image.png',
 }: SEOProps) {
   useEffect(() => {
     // Update document title
