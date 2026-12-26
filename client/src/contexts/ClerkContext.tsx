@@ -29,6 +29,7 @@ import {
 import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Session, User } from '@supabase/supabase-js';
+import { keepUnchangedUser } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import {
   DropdownMenu,
@@ -86,12 +87,12 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
     let alive = true;
     supabase.auth.getSession().then(({ data }) => {
       if (!alive) return;
-      setSession(data.session);
+      setSession(previous => keepUnchangedUser(previous, data.session));
       setIsLoading(false);
     });
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === 'SIGNED_OUT') queryClient.clear();
-      setSession(s);
+      setSession(previous => keepUnchangedUser(previous, s));
       setIsLoading(false);
     });
     return () => {
@@ -100,19 +101,21 @@ export function ClerkAuthProvider({ children }: { children: ReactNode }) {
     };
   }, [queryClient]);
 
+  const rawUser = session?.user ?? null;
+  const user = useMemo(() => normalizeUser(rawUser), [rawUser]);
   const value = useMemo<AuthContextType>(
     () => ({
-      user: normalizeUser(session?.user ?? null),
+      user,
       session,
-      rawUser: session?.user ?? null,
-      isAuthenticated: !!session?.user,
+      rawUser,
+      isAuthenticated: !!rawUser,
       isLoading,
       signOut: async () => {
         await supabase.auth.signOut();
         queryClient.clear();
       },
     }),
-    [session, isLoading, queryClient],
+    [user, session, rawUser, isLoading, queryClient],
   );
 
   return (

@@ -39,7 +39,7 @@ import {
   History
 } from "lucide-react";
 import { Link } from "wouter";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useTheme } from "@/contexts/ThemeContext";
 import { trpc } from "@/lib/trpc";
 import { SEO, SEO_CONFIG } from "@/components/SEO";
@@ -134,13 +134,13 @@ export default function Profile() {
   const [hasChanges, setHasChanges] = useState(false);
 
   // tRPC queries and mutations
-  const { data: profile, isError, refetch } = trpc.profiles.get.useQuery(
+  const { data: profile, isError, isFetchedAfterMount, refetch } = trpc.profiles.get.useQuery(
     undefined,
     { enabled: isAuthenticated }
   );
   // Null means there is no profile yet. While it is unknown, the form stays
   // closed: saving an unfilled form would empty the saved profile.
-  const profileLoading = profile === undefined;
+  const profileLoading = profile === undefined || !isFetchedAfterMount;
 
   const upsertMutation = trpc.profiles.upsert.useMutation({
     onSuccess: () => {
@@ -153,8 +153,13 @@ export default function Profile() {
     },
   });
 
-  // Initialize form with profile data
+  // Fill the form once per user. After that it belongs to the user: a
+  // refetch or a refreshed session must not overwrite unsaved edits.
+  const filledForRef = useRef<string | null>(null);
   useEffect(() => {
+    if (!clerkUser || profileLoading) return;
+    if (filledForRef.current === clerkUser.id) return;
+    filledForRef.current = clerkUser.id;
     if (profile) {
       setDisplayName(profile.display_name || '');
       setUsageIntent((profile.usage_intent as UsageIntent) || '');
@@ -168,7 +173,7 @@ export default function Profile() {
       setCompliance((profile.compliance_requirements as ComplianceTag[]) || []);
       setDataResidency((profile.data_residency as DataResidency) || '');
       setOrganizationNotes(profile.organization_notes || '');
-    } else if (clerkUser && !profileLoading) {
+    } else {
       // Pre-fill with Clerk data for new profiles
       setDisplayName(clerkUser.fullName || clerkUser.firstName || '');
     }
