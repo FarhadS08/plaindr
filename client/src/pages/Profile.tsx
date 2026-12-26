@@ -39,8 +39,15 @@ import {
   History
 } from "lucide-react";
 import { Link } from "wouter";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useTheme } from "@/contexts/ThemeContext";
+import {
+  EMPTY_FORM,
+  fieldsToSave,
+  followProfile,
+  type ProfileDraft,
+  type ProfileForm,
+} from "@/lib/profileForm";
 import { trpc } from "@/lib/trpc";
 import { SEO, SEO_CONFIG } from "@/components/SEO";
 import { toast } from "sonner";
@@ -105,7 +112,6 @@ const DATA_RESIDENCY = [
   { value: 'other', label: 'Other / custom' },
 ] as const;
 
-type UsageIntent = typeof USAGE_INTENTS[number]['value'];
 type Industry = typeof INDUSTRIES[number]['value'];
 type OrgSize = typeof ORG_SIZES[number]['value'];
 type ComplianceTag = typeof COMPLIANCE[number];
@@ -116,36 +122,46 @@ export default function Profile() {
   const { user: clerkUser } = useUser();
   const { theme, toggleTheme } = useTheme();
 
-  // Form state
-  const [displayName, setDisplayName] = useState('');
-  const [usageIntent, setUsageIntent] = useState<UsageIntent | ''>('');
-  const [usageIntentNote, setUsageIntentNote] = useState('');
-  const [language, setLanguage] = useState('en');
-  const [region, setRegion] = useState('');
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  // Organization profile state.
-  const [organizationName, setOrganizationName] = useState('');
-  const [industry, setIndustry] = useState<Industry | ''>('');
-  const [organizationSize, setOrganizationSize] = useState<OrgSize | ''>('');
-  const [compliance, setCompliance] = useState<ComplianceTag[]>([]);
-  const [dataResidency, setDataResidency] = useState<DataResidency | ''>('');
-  const [organizationNotes, setOrganizationNotes] = useState('');
+  const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [hasChanges, setHasChanges] = useState(false);
 
   // tRPC queries and mutations
-  const { data: profile, isError, isFetchedAfterMount, refetch } = trpc.profiles.get.useQuery(
-    undefined,
-    { enabled: isAuthenticated }
+  const utils = trpc.useUtils();
+  const { data: profile, isError, isSuccess, fetchStatus, refetch } =
+    trpc.profiles.get.useQuery(undefined, { enabled: isAuthenticated });
+  const isFresh = isSuccess && fetchStatus === 'idle';
+
+  useEffect(() => {
+    if (!clerkUser) return;
+    const name = clerkUser.fullName || clerkUser.firstName || '';
+    setDraft(current =>
+      followProfile(current, { id: clerkUser.id, name }, profile, isFresh),
+    );
+  }, [profile, clerkUser, isFresh]);
+
+  // The form stays closed until it is filled for the signed-in user. Later
+  // failed loads don't close it, so they can't hide unsaved edits.
+  const isOpen = !!draft && draft.userId === clerkUser?.id;
+  const profileLoading = !isOpen;
+  const form = isOpen ? draft.form : EMPTY_FORM;
+  const edit = (changes: Partial<ProfileForm>) =>
+    setDraft(current =>
+      current && { ...current, form: { ...current.form, ...changes } },
+    );
+
+  // A new profile also saves the suggested name.
+  const toSave = fieldsToSave(
+    form,
+    isOpen && profile ? draft.filledWith : EMPTY_FORM,
   );
-  // Null means there is no profile yet. While it is unknown, the form stays
-  // closed: saving an unfilled form would empty the saved profile.
-  const profileLoading = profile === undefined || !isFetchedAfterMount;
+  const hasChanges = Object.keys(toSave).length > 0;
 
   const upsertMutation = trpc.profiles.upsert.useMutation({
-    onSuccess: () => {
+    onSuccess: (saved) => {
       toast.success('Profile saved successfully');
-      setHasChanges(false);
+      if (saved.user_id === clerkUser?.id) {
+        utils.profiles.get.setData(undefined, saved);
+      }
       refetch();
     },
     onError: (error) => {
@@ -153,107 +169,22 @@ export default function Profile() {
     },
   });
 
-  // Fill the form once per user. After that it belongs to the user: a
-  // refetch or a refreshed session must not overwrite unsaved edits.
-  const filledForRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!clerkUser || profileLoading) return;
-    if (filledForRef.current === clerkUser.id) return;
-    filledForRef.current = clerkUser.id;
-    if (profile) {
-      setDisplayName(profile.display_name || '');
-      setUsageIntent((profile.usage_intent as UsageIntent) || '');
-      setUsageIntentNote(profile.usage_intent_note || '');
-      setLanguage(profile.language || 'en');
-      setRegion(profile.region || '');
-      setNotificationsEnabled(profile.notifications_enabled ?? true);
-      setOrganizationName(profile.organization_name || '');
-      setIndustry((profile.industry as Industry) || '');
-      setOrganizationSize((profile.organization_size as OrgSize) || '');
-      setCompliance((profile.compliance_requirements as ComplianceTag[]) || []);
-      setDataResidency((profile.data_residency as DataResidency) || '');
-      setOrganizationNotes(profile.organization_notes || '');
-    } else {
-      // Pre-fill with Clerk data for new profiles
-      setDisplayName(clerkUser.fullName || clerkUser.firstName || '');
-    }
-  }, [profile, clerkUser, profileLoading]);
-
-  // Track changes
-  useEffect(() => {
-    const orgComplianceSet = new Set(compliance);
-    const profileComplianceSet = new Set(
-      (profile?.compliance_requirements as ComplianceTag[] | undefined) || [],
-    );
-    const complianceChanged =
-      orgComplianceSet.size !== profileComplianceSet.size ||
-      compliance.some(c => !profileComplianceSet.has(c));
-
-    if (!profile && !profileLoading) {
-      // New profile — any non-default input is a change.
-      setHasChanges(
-        displayName !== '' ||
-        usageIntent !== '' ||
-        usageIntentNote !== '' ||
-        language !== 'en' ||
-        region !== '' ||
-        !notificationsEnabled ||
-        organizationName !== '' ||
-        industry !== '' ||
-        organizationSize !== '' ||
-        compliance.length > 0 ||
-        dataResidency !== '' ||
-        organizationNotes !== ''
-      );
-    } else if (profile) {
-      setHasChanges(
-        displayName !== (profile.display_name || '') ||
-        usageIntent !== (profile.usage_intent || '') ||
-        usageIntentNote !== (profile.usage_intent_note || '') ||
-        language !== (profile.language || 'en') ||
-        region !== (profile.region || '') ||
-        notificationsEnabled !== (profile.notifications_enabled ?? true) ||
-        organizationName !== (profile.organization_name || '') ||
-        industry !== (profile.industry || '') ||
-        organizationSize !== (profile.organization_size || '') ||
-        dataResidency !== (profile.data_residency || '') ||
-        organizationNotes !== (profile.organization_notes || '') ||
-        complianceChanged
-      );
-    }
-  }, [
-    displayName, usageIntent, usageIntentNote, language, region,
-    notificationsEnabled, organizationName, industry, organizationSize,
-    compliance, dataResidency, organizationNotes, profile, profileLoading,
-  ]);
-
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      // Null empties a text field; undefined would keep the old text.
-      await upsertMutation.mutateAsync({
-        display_name: displayName || null,
-        usage_intent: usageIntent || undefined,
-        usage_intent_note: usageIntentNote || null,
-        language: language || undefined,
-        region: region || null,
-        notifications_enabled: notificationsEnabled,
-        organization_name: organizationName || null,
-        industry: industry || undefined,
-        organization_size: organizationSize || undefined,
-        compliance_requirements: compliance,
-        data_residency: dataResidency || undefined,
-        organization_notes: organizationNotes || null,
-      });
+      await upsertMutation.mutateAsync(toSave);
     } finally {
       setIsSaving(false);
     }
   };
 
   const toggleCompliance = (tag: ComplianceTag) => {
-    setCompliance(prev =>
-      prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag],
-    );
+    const tags = form.compliance_requirements;
+    edit({
+      compliance_requirements: tags.includes(tag)
+        ? tags.filter(t => t !== tag)
+        : [...tags, tag],
+    });
   };
 
   const formatDate = (date: Date | string | undefined) => {
@@ -390,8 +321,8 @@ export default function Profile() {
                         ) : (
                           <Input
                             id="displayName"
-                            value={displayName}
-                            onChange={(e) => setDisplayName(e.target.value)}
+                            value={form.display_name}
+                            onChange={(e) => edit({ display_name: e.target.value })}
                             placeholder={clerkUser?.fullName || 'Enter your name'}
                             className="mt-1.5 bg-background/50"
                           />
@@ -449,10 +380,10 @@ export default function Profile() {
                         {USAGE_INTENTS.map((intent) => (
                           <button
                             key={intent.value}
-                            onClick={() => setUsageIntent(intent.value)}
+                            onClick={() => edit({ usage_intent: intent.value })}
                             className={`
                               flex items-center gap-3 p-3 rounded-xl text-left transition-all
-                              ${usageIntent === intent.value
+                              ${form.usage_intent === intent.value
                                 ? 'bg-primary/10 border-2 border-primary/30'
                                 : 'bg-muted/30 border-2 border-transparent hover:bg-muted/50'
                               }
@@ -460,12 +391,12 @@ export default function Profile() {
                           >
                             <div className={`
                               w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0
-                              ${usageIntent === intent.value
+                              ${form.usage_intent === intent.value
                                 ? 'border-primary bg-primary'
                                 : 'border-muted-foreground/30'
                               }
                             `}>
-                              {usageIntent === intent.value && (
+                              {form.usage_intent === intent.value && (
                                 <Check className="w-3 h-3 text-white" />
                               )}
                             </div>
@@ -483,15 +414,15 @@ export default function Profile() {
                         </Label>
                         <Textarea
                           id="usageNote"
-                          value={usageIntentNote}
-                          onChange={(e) => setUsageIntentNote(e.target.value)}
+                          value={form.usage_intent_note}
+                          onChange={(e) => edit({ usage_intent_note: e.target.value })}
                           placeholder="Tell us more about how you plan to use Plaindr..."
                           className="mt-1.5 bg-background/50 resize-none"
                           rows={3}
                           maxLength={500}
                         />
                         <p className="text-xs text-muted-foreground mt-1 text-right">
-                          {usageIntentNote.length}/500
+                          {form.usage_intent_note.length}/500
                         </p>
                       </div>
                     </>
@@ -519,7 +450,7 @@ export default function Profile() {
                       <div className="grid sm:grid-cols-2 gap-4">
                         <div>
                           <Label htmlFor="language" className="text-sm text-muted-foreground">Language</Label>
-                          <Select value={language} onValueChange={setLanguage}>
+                          <Select value={form.language} onValueChange={(language) => edit({ language })}>
                             <SelectTrigger id="language" className="mt-1.5 bg-background/50">
                               <SelectValue placeholder="Select language" />
                             </SelectTrigger>
@@ -536,8 +467,8 @@ export default function Profile() {
                           <Label htmlFor="region" className="text-sm text-muted-foreground">Region (optional)</Label>
                           <Input
                             id="region"
-                            value={region}
-                            onChange={(e) => setRegion(e.target.value)}
+                            value={form.region}
+                            onChange={(e) => edit({ region: e.target.value })}
                             placeholder="e.g., United States"
                             className="mt-1.5 bg-background/50"
                           />
@@ -553,8 +484,8 @@ export default function Profile() {
                           </div>
                         </div>
                         <Switch
-                          checked={notificationsEnabled}
-                          onCheckedChange={setNotificationsEnabled}
+                          checked={form.notifications_enabled}
+                          onCheckedChange={(checked) => edit({ notifications_enabled: checked })}
                         />
                       </div>
                     </>
@@ -592,8 +523,8 @@ export default function Profile() {
                         </Label>
                         <Input
                           id="org-name"
-                          value={organizationName}
-                          onChange={e => setOrganizationName(e.target.value)}
+                          value={form.organization_name}
+                          onChange={e => edit({ organization_name: e.target.value })}
                           placeholder="Acme Inc."
                           className="mt-1.5 bg-background/50"
                         />
@@ -603,8 +534,8 @@ export default function Profile() {
                         <div>
                           <Label className="text-sm font-medium">Industry</Label>
                           <Select
-                            value={industry}
-                            onValueChange={v => setIndustry(v as Industry)}
+                            value={form.industry}
+                            onValueChange={v => edit({ industry: v as Industry })}
                           >
                             <SelectTrigger className="mt-1.5 bg-background/50">
                               <SelectValue placeholder="Pick an industry" />
@@ -623,9 +554,9 @@ export default function Profile() {
                             Organization size
                           </Label>
                           <Select
-                            value={organizationSize}
+                            value={form.organization_size}
                             onValueChange={v =>
-                              setOrganizationSize(v as OrgSize)
+                              edit({ organization_size: v as OrgSize })
                             }
                           >
                             <SelectTrigger className="mt-1.5 bg-background/50">
@@ -648,15 +579,15 @@ export default function Profile() {
                           <Label className="text-sm font-medium">
                             Compliance requirements
                           </Label>
-                          {compliance.length > 0 && (
+                          {form.compliance_requirements.length > 0 && (
                             <span className="text-[11px] font-mono text-muted-foreground">
-                              · {compliance.length} selected
+                              · {form.compliance_requirements.length} selected
                             </span>
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {COMPLIANCE.map(tag => {
-                            const active = compliance.includes(tag);
+                            const active = form.compliance_requirements.includes(tag);
                             return (
                               <button
                                 key={tag}
@@ -686,9 +617,9 @@ export default function Profile() {
                           Data residency
                         </Label>
                         <Select
-                          value={dataResidency}
+                          value={form.data_residency}
                           onValueChange={v =>
-                            setDataResidency(v as DataResidency)
+                            edit({ data_residency: v as DataResidency })
                           }
                         >
                           <SelectTrigger className="mt-1.5 bg-background/50">
@@ -713,14 +644,14 @@ export default function Profile() {
                         </Label>
                         <Textarea
                           id="org-notes"
-                          value={organizationNotes}
-                          onChange={e => setOrganizationNotes(e.target.value)}
+                          value={form.organization_notes}
+                          onChange={e => edit({ organization_notes: e.target.value })}
                           placeholder="e.g. No US-based subprocessors. 30-day data retention ceiling. BAAs required before onboarding."
                           className="mt-1.5 bg-background/50 min-h-[96px]"
                           maxLength={2000}
                         />
                         <div className="mt-1 text-right text-[10px] font-mono text-muted-foreground">
-                          {organizationNotes.length}/2000
+                          {form.organization_notes.length}/2000
                         </div>
                       </div>
                     </>
@@ -729,7 +660,7 @@ export default function Profile() {
               </Card>
 
               {/* Account Metadata (subtle) */}
-              {profile && (
+              {profile && isOpen && (
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
