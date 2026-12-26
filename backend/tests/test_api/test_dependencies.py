@@ -3,14 +3,16 @@
 import asyncio
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from plaindr.api import app as app_module
 from plaindr.api import dependencies
 from plaindr.api.app import create_app
 
@@ -45,6 +47,8 @@ def _clear_caches() -> None:
         if clear:
             clear()
     dependencies._last_failure = None
+    if hasattr(dependencies, "policy_store_loaded"):
+        dependencies.policy_store_loaded.clear()
 
 
 @pytest.fixture
@@ -115,7 +119,75 @@ def test_a_failed_load_is_tried_again(
     assert slow_store.loads == 2
 
 
-def test_health_answers_while_many_requests_wait_for_the_store() -> None:
+def _wait_until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, "waited too long"
+        time.sleep(0.01)
+
+
+def _warm_up_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "policy-store-warm-up"]
+
+
+def test_health_is_ok_only_once_the_store_is_loaded(
+    slow_store: type[_SlowStore],
+) -> None:
+    client = TestClient(create_app())
+    assert client.get("/health").status_code == 503
+    dependencies.get_policy_store()
+    assert client.get("/health").status_code == 200
+
+
+def test_health_stays_ok_during_and_after_a_failed_reload(
+    slow_store: type[_SlowStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = create_app()
+    settings = SimpleNamespace(admin_token="test-admin")
+    app.dependency_overrides[dependencies.get_settings] = lambda: settings
+    client = TestClient(app, raise_server_exceptions=False)
+    dependencies.get_policy_store()
+    during: list[int] = []
+
+    def reload(_store: object) -> None:
+        during.append(client.get("/health").status_code)
+        raise ConnectionError("storage is unreachable")
+
+    monkeypatch.setattr(_SlowStore, "reload", reload, raising=False)
+    headers = {"X-Admin-Token": "test-admin"}
+    assert client.post("/api/store/reload", headers=headers).status_code == 500
+    assert during == [200]
+    assert client.get("/health").status_code == 200
+
+
+def test_the_warm_up_tries_again_until_the_store_is_loaded(
+    slow_store: type[_SlowStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody else would: without a 200 from /health no visitor arrives."""
+    monkeypatch.setattr(app_module, "_WARM_UP_PAUSE", 0.01, raising=False)
+    slow_store.failures_left = 2
+    with TestClient(create_app()) as client:
+        _wait_until(lambda: client.get("/health").status_code == 200)
+        assert slow_store.loads == 3
+        _wait_until(lambda: not _warm_up_threads())
+    assert slow_store.loads == 3
+
+
+def test_the_warm_up_stops_at_shutdown(
+    slow_store: type[_SlowStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_module, "_WARM_UP_PAUSE", 60, raising=False)
+    slow_store.failures_left = 100
+    with TestClient(create_app()):
+        _wait_until(lambda: dependencies._last_failure is not None)
+        assert _warm_up_threads()
+    _wait_until(lambda: not _warm_up_threads())
+    assert slow_store.loads == 1
+
+
+def test_health_answers_while_many_requests_wait_for_the_store(
+    slow_store: type[_SlowStore],
+) -> None:
     """Waiting requests can fill the thread pool; /health must not need it."""
     release = threading.Event()
 
@@ -146,4 +218,4 @@ def test_health_answers_while_many_requests_wait_for_the_store() -> None:
                 release.set()
                 await asyncio.gather(*waiting)
 
-    assert asyncio.run(scenario()) == 200
+    assert asyncio.run(scenario()) == 503

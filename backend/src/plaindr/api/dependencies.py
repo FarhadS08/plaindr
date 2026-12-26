@@ -29,6 +29,10 @@ _policy_store_lock = threading.Lock()
 _FAILED_LOAD_PAUSE = 15  # seconds
 _last_failure: float | None = None
 
+# Set by the first successful load and never cleared: a reload keeps the old
+# policies until the new ones are complete.
+policy_store_loaded = threading.Event()
+
 
 @lru_cache
 def _load_policy_store() -> PolicyStore:
@@ -40,7 +44,14 @@ def _load_policy_store() -> PolicyStore:
         _last_failure = time.monotonic()
         raise
     _last_failure = None
+    policy_store_loaded.set()
     return store
+
+
+def warm_policy_store() -> None:
+    """Load the shared store, even shortly after a failed load."""
+    with _policy_store_lock:
+        _load_policy_store()
 
 
 def get_policy_store() -> PolicyStore:
