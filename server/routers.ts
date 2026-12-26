@@ -3,6 +3,7 @@ import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { z } from "zod";
 import { generateConversationTitle, hasEnoughContextForTitle } from "./titleGeneration";
 import { callBackend, timeoutSignal } from "./_core/backend";
+import { limitedList } from "./_core/limitedList";
 
 // Per-request Supabase clients now come from ctx.supabase — built in
 // the protectedProcedure middleware, they impersonate the authed
@@ -187,8 +188,14 @@ export const appRouter = router({
           };
         }
 
-        // Generate AI title
         const newTitle = await generateConversationTitle(messageList);
+        if (!newTitle) {
+          return {
+            success: false,
+            title: conversation.title,
+            reason: 'No title could be generated',
+          };
+        }
 
         // Update the conversation with the new title
         const { error: updateError } = await ctx.supabase
@@ -352,7 +359,7 @@ export const appRouter = router({
       .input(z.object({
         id: z.string().uuid(),
         content: z.string(),
-        sources: z.array(z.object({
+        sources: limitedList(z.object({
           text: z.string(),
           source_url: z.string(),
           section_heading: z.string().nullable().optional(),
@@ -360,7 +367,7 @@ export const appRouter = router({
           relevance_score: z.number(),
           company_name: z.string().optional(),
           source_kind: z.string().optional(),
-        })).optional(),
+        }), 200).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         // Verify the message belongs to a conversation owned by the user.
@@ -663,7 +670,7 @@ export const appRouter = router({
     // Bulk add tag to multiple conversations
     bulkAddToConversations: protectedProcedure
       .input(z.object({
-        conversationIds: z.array(z.string().uuid()),
+        conversationIds: limitedList(z.string().uuid(), 1000),
         tagId: z.string().uuid(),
       }))
       .mutation(async ({ ctx, input }) => {
@@ -711,7 +718,7 @@ export const appRouter = router({
     // Bulk remove tag from multiple conversations
     bulkRemoveFromConversations: protectedProcedure
       .input(z.object({
-        conversationIds: z.array(z.string().uuid()),
+        conversationIds: limitedList(z.string().uuid(), 1000),
         tagId: z.string().uuid(),
       }))
       .mutation(async ({ ctx, input }) => {
@@ -1231,7 +1238,7 @@ export const appRouter = router({
         organization_id: z.string().uuid(),
         industry: z.string().nullable().optional(),
         organization_size: z.string().nullable().optional(),
-        compliance_requirements: z.array(z.string()).optional(),
+        compliance_requirements: limitedList(z.string(), 100).optional(),
         data_residency: z.string().nullable().optional(),
         notes: z.string().max(2000).nullable().optional(),
       }))

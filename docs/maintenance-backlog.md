@@ -10,7 +10,7 @@ This repository is public, so unfixed security weaknesses never go in here.
 
 ## Speed and usability
 
-- `client/src/App.tsx`: every page is in one JavaScript file, so visitors to the home page download the whole dashboard too. Loading pages on demand would make the first visit faster. Medium.
+- `client/src/pages/Home.tsx`: the home page still loads 243 kB of compressed JavaScript. Find out which packages it could do without. Medium.
 
 ## Messy code
 
@@ -22,6 +22,6 @@ This repository is public, so unfixed security weaknesses never go in here.
 
 ## Small to-dos
 
+- `server/tags.test.ts`, `conversationManagement.test.ts`, `seo.test.ts`: they test copies of the code or fixed values, so they can't notice a fault. Test the real code instead. Small.
 - `backend/src/plaindr/models/diff.py`, `policy.py`: `datetime.utcnow` is deprecated and causes most of the test warnings. Its replacement adds a time zone, so check every comparison and saved date first. Small.
-- `package.json`: `add` and `pnpm` are listed as development packages, probably by accident. Small.
-- `package.json`: many minor updates are waiting (Radix UI, AWS SDK, Anthropic SDK). Update them in small groups. Medium.
+- `package.json`: many minor updates are waiting (Radix UI, Anthropic SDK). Update them in small groups. Medium.
