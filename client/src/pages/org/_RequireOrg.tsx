@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Building2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -66,7 +66,9 @@ export function RequireOrg({
         ...crumbs,
       ]}
     >
-      {children(active.data)}
+      {/* The key starts the page over when the organization changes, so that no
+          form keeps, and saves, the values of the previous one. */}
+      <Fragment key={active.data.id}>{children(active.data)}</Fragment>
     </DashboardShell>
   );
 }

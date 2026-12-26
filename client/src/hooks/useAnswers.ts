@@ -7,7 +7,7 @@ import {
 } from "@/lib/answerQuestion";
 import { MAX_QUESTION_CHARS, type QuerySource } from "@/lib/api";
 import { withProfileContext } from "@/lib/profileContext";
-import { QuestionQueue } from "@/lib/questionQueue";
+import { QuestionQueue, type Chat } from "@/lib/questionQueue";
 import { trpc } from "@/lib/trpc";
 
 /** An answer that is on screen but not (yet) in the database. */
@@ -42,7 +42,7 @@ export function useAnswers(options: UseAnswersOptions) {
   // The answer being written. Null once the user has moved on from it.
   const currentRef = useRef<AbortController | null>(null);
 
-  async function answer(question: string): Promise<boolean> {
+  async function answer(question: string, chat: Chat): Promise<boolean> {
     const controller = new AbortController();
     currentRef.current = controller;
     const isCurrent = () => currentRef.current === controller;
@@ -57,12 +57,12 @@ export function useAnswers(options: UseAnswersOptions) {
       deleteMessage: deleteMessage.mutateAsync,
     };
 
-    let chatId = options.conversationId;
+    const isNewChat = chat.id === null;
     let result: AnswerResult;
     try {
       result = await answerQuestion({
         question,
-        conversationId: chatId,
+        conversationId: chat.id,
         request: {
           question: withProfileContext(question, profile),
           organization_id: organizationId,
@@ -70,12 +70,10 @@ export function useAnswers(options: UseAnswersOptions) {
         storage,
         signal: controller.signal,
         onStart: ({ conversationId, messageId }) => {
-          chatId = conversationId;
+          chat.id = conversationId;
           void utils.conversations.get.invalidate({ id: conversationId });
           if (!isCurrent()) return;
-          if (!options.conversationId) {
-            options.onConversationStarted(conversationId);
-          }
+          if (isNewChat) options.onConversationStarted(conversationId);
           setDraft({
             conversationId,
             messageId,
@@ -96,13 +94,13 @@ export function useAnswers(options: UseAnswersOptions) {
 
     reportProblem(result);
     if (result.saved) {
-      await utils.conversations.get.invalidate({ id: chatId! });
+      await utils.conversations.get.invalidate({ id: chat.id! });
       if (isCurrent()) setDraft(null);
     } else if (isCurrent()) {
       // Without the draft, the answer would vanish from the screen.
       setDraft(prev => prev && { ...prev, status: "unsaved" });
     }
-    void refreshList(options.conversationId ? null : chatId);
+    void refreshList(isNewChat ? chat.id : null);
     return true;
   }
 
@@ -118,13 +116,17 @@ export function useAnswers(options: UseAnswersOptions) {
     await utils.conversations.list.invalidate();
   }
 
-  // The queue outlives renders; each question gets the latest `answer`.
+  // The queue outlives renders; each question gets the latest `answer`, but
+  // stays in the conversation that was open when it was asked.
   const answerRef = useRef(answer);
+  const conversationIdRef = useRef(options.conversationId);
   useEffect(() => {
     answerRef.current = answer;
+    conversationIdRef.current = options.conversationId;
   });
   const [queue] = useState(
-    () => new QuestionQueue(question => answerRef.current(question))
+    () =>
+      new QuestionQueue((question, chat) => answerRef.current(question, chat))
   );
 
   /** Resolves with false if the question was refused or couldn't be saved. */
@@ -138,13 +140,16 @@ export function useAnswers(options: UseAnswersOptions) {
         );
         return false;
       }
-      return (await queue.add(question)) ?? false;
+      return (await queue.add(question, conversationIdRef.current)) ?? false;
     },
     [queue]
   );
 
   /** End the current answer and keep what was written. */
   const stop = useCallback(() => currentRef.current?.abort(), []);
+
+  /** Forget the questions waiting for a conversation that was deleted. */
+  const dropWaiting = useCallback((id: string) => queue.drop(id), [queue]);
 
   /** Leave the conversation: nothing may land in it, or on screen, anymore. */
   const reset = useCallback(() => {
@@ -156,7 +161,14 @@ export function useAnswers(options: UseAnswersOptions) {
 
   useEffect(() => reset, [reset]);
 
-  return { draft, isWriting: draft?.status === "writing", ask, stop, reset };
+  return {
+    draft,
+    isWriting: draft?.status === "writing",
+    ask,
+    stop,
+    dropWaiting,
+    reset,
+  };
 }
 
 /** Never fail silently: the question stays in the chat either way. */
