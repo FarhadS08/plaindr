@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { canManageMember } from "@shared/orgRoles";
 import { RequireOrg } from "./_RequireOrg";
 import { RoleBadge, formatDate, type Role } from "./_helpers";
 
@@ -54,8 +55,6 @@ function MembersCard({ orgId, role }: { orgId: string; role: Role }) {
     onError: err => toast.error(err.message),
   });
 
-  const canManage = role === "owner" || role === "admin";
-
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
@@ -89,7 +88,7 @@ function MembersCard({ orgId, role }: { orgId: string; role: Role }) {
                     <span>joined {formatDate(m.joined_at)}</span>
                   </div>
                 </div>
-                {canManage && !m.is_self && (
+                {!m.is_self && canManageMember(role, m.role) && (
                   <div className="flex items-center gap-2">
                     <Select
                       value={m.role}
@@ -112,27 +111,30 @@ function MembersCard({ orgId, role }: { orgId: string; role: Role }) {
                         )}
                       </SelectContent>
                     </Select>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="icon" variant="ghost" className="h-8 w-8">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() =>
-                            removeMember.mutate({
-                              organization_id: orgId,
-                              user_id: m.user_id,
-                            })
-                          }
-                          className="text-destructive focus:text-destructive"
-                        >
-                          <UserMinus className="h-4 w-4 mr-2" />
-                          Remove
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    {/* An owner can only leave; the server refuses to remove one. */}
+                    {m.role !== "owner" && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button size="icon" variant="ghost" className="h-8 w-8">
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onClick={() =>
+                              removeMember.mutate({
+                                organization_id: orgId,
+                                user_id: m.user_id,
+                              })
+                            }
+                            className="text-destructive focus:text-destructive"
+                          >
+                            <UserMinus className="h-4 w-4 mr-2" />
+                            Remove
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </div>
                 )}
               </div>

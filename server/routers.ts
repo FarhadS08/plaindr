@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { canManageMember } from "@shared/orgRoles";
 import { z } from "zod";
 import { generateConversationTitle, hasEnoughContextForTitle } from "./titleGeneration";
 import { callBackend, timeoutSignal } from "./_core/backend";
@@ -1095,7 +1096,7 @@ export const appRouter = router({
       }),
 
     // Promote/demote. Owners can change anyone (including handing
-    // ownership to someone else); admins can only move member ↔ admin.
+    // ownership to someone else); admins can only make members admins.
     // Blocks demoting the last owner.
     updateMemberRole: protectedProcedure
       .input(z.object({
@@ -1124,6 +1125,9 @@ export const appRouter = router({
           if (self.role !== 'admin') throw new Error('Admins only');
           if (input.role === 'owner' || target.role === 'owner') {
             throw new Error('Only an owner can grant or revoke ownership');
+          }
+          if (!canManageMember(self.role, target.role)) {
+            throw new Error("Only an owner can change an admin's role");
           }
         }
 
@@ -1182,7 +1186,7 @@ export const appRouter = router({
         if (target.role === 'owner') {
           throw new Error('Owners can only leave, not be removed');
         }
-        if (self.role === 'admin' && target.role === 'admin') {
+        if (!canManageMember(self.role, target.role)) {
           throw new Error('Only an owner can remove another admin');
         }
 
