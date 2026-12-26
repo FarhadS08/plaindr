@@ -134,10 +134,13 @@ export default function Profile() {
   const [hasChanges, setHasChanges] = useState(false);
 
   // tRPC queries and mutations
-  const { data: profile, isLoading: profileLoading, refetch } = trpc.profiles.get.useQuery(
+  const { data: profile, isError, refetch } = trpc.profiles.get.useQuery(
     undefined,
     { enabled: isAuthenticated }
   );
+  // Null means there is no profile yet. While it is unknown, the form stays
+  // closed: saving an unfilled form would empty the saved profile.
+  const profileLoading = profile === undefined;
 
   const upsertMutation = trpc.profiles.upsert.useMutation({
     onSuccess: () => {
@@ -222,19 +225,20 @@ export default function Profile() {
   const handleSave = async () => {
     setIsSaving(true);
     try {
+      // Null empties a text field; undefined would keep the old text.
       await upsertMutation.mutateAsync({
-        display_name: displayName || undefined,
+        display_name: displayName || null,
         usage_intent: usageIntent || undefined,
-        usage_intent_note: usageIntentNote || undefined,
+        usage_intent_note: usageIntentNote || null,
         language: language || undefined,
-        region: region || undefined,
+        region: region || null,
         notifications_enabled: notificationsEnabled,
-        organization_name: organizationName || undefined,
+        organization_name: organizationName || null,
         industry: industry || undefined,
         organization_size: organizationSize || undefined,
         compliance_requirements: compliance,
         data_residency: dataResidency || undefined,
-        organization_notes: organizationNotes || undefined,
+        organization_notes: organizationNotes || null,
       });
     } finally {
       setIsSaving(false);
@@ -341,6 +345,15 @@ export default function Profile() {
               transition={{ duration: 0.4 }}
               className="space-y-6"
             >
+              {profileLoading && isError && (
+                <div className="flex items-center justify-between gap-4 text-sm">
+                  <p>Your profile couldn't be loaded.</p>
+                  <Button variant="outline" size="sm" onClick={() => refetch()}>
+                    Try again
+                  </Button>
+                </div>
+              )}
+
               {/* Identity Section */}
               <Card className="glass-card border-0 rounded-2xl overflow-hidden">
                 <CardHeader className="pb-4">

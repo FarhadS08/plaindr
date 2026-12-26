@@ -760,8 +760,9 @@ export const appRouter = router({
     ] as const;
     const DATA_RESIDENCY = ['any', 'EU', 'US', 'UK', 'other'] as const;
 
+    // Null empties a text field; leaving it out keeps the old text.
     const profileInput = z.object({
-      display_name: z.string().min(1).max(100).optional(),
+      display_name: z.string().min(1).max(100).nullable().optional(),
       usage_intent: z.enum([
         'personal_awareness',
         'professional_research',
@@ -769,17 +770,17 @@ export const appRouter = router({
         'curiosity',
         'other',
       ]).optional(),
-      usage_intent_note: z.string().max(500).optional(),
+      usage_intent_note: z.string().max(500).nullable().optional(),
       language: z.string().max(10).optional(),
-      region: z.string().max(100).optional(),
+      region: z.string().max(100).nullable().optional(),
       notifications_enabled: z.boolean().optional(),
       // Organization / compliance fields.
-      organization_name: z.string().max(200).optional(),
+      organization_name: z.string().max(200).nullable().optional(),
       industry: z.enum(INDUSTRIES).optional(),
       organization_size: z.enum(ORG_SIZES).optional(),
       compliance_requirements: z.array(z.enum(COMPLIANCE)).max(20).optional(),
       data_residency: z.enum(DATA_RESIDENCY).optional(),
-      organization_notes: z.string().max(2000).optional(),
+      organization_notes: z.string().max(2000).nullable().optional(),
     });
 
     return router({
