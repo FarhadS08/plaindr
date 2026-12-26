@@ -1,0 +1,120 @@
+# Checks plaindr.com and its backend after every push to main, and undoes the
+# push if it broke them. The logic and its tests are in scripts/live.
+#
+# What it may do on GitHub
+#   contents: write   push one new commit to main that undoes a bad change
+#                     (never a force push, never while main has a newer commit)
+#   issues: write     open an issue that says what failed, and comment on it
+#   statuses: write   see when Railway has finished deploying, and mark a commit
+#                     that passed ("Live site healthy")
+#   The baseline job only reads.
+#
+# When it undoes a change
+#   Only when the site worked before the change, fails lastingly after it, the
+#   change touches the part that fails, and main before it was marked healthy.
+#   Everything else only opens an issue: a deploy that failed while the old
+#   version keeps running, a site that was already failing, a run that started
+#   too late to see the site before. The first push after this workflow is added
+#   has no healthy commit before it, so it is only reported.
+#
+# If main gets branch protection or a ruleset
+#   A rule that asks for pull requests or passing checks also stops this
+#   workflow's push. Nothing breaks: the issue then says the undo was refused
+#   and needs a person. To keep the automatic undo, use a ruleset and put the
+#   app this workflow pushes as on its bypass list. If GitHub doesn't offer the
+#   built-in one ("GitHub Actions") there, a small GitHub App of your own works.
+#
+# Limits to know
+#   - The built-in token may not change files in .github/workflows, so a change
+#     that touches them has to be undone by hand. The issue says so.
+#   - A push made with the built-in token doesn't start this workflow. So an
+#     automatic merger must start it itself, right after merging:
+#       gh workflow run live-check.yml -f commit=<new main> -f before=<old main>
+#     Start it at once: when the new version is live, it can only report.
+#     For the same reason the undo starts no second run. This run checks the
+#     site again after the undo.
+#   - Merging again before this check is done means neither change is undone
+#     automatically if the site breaks. A merger should wait for it.
+#   - The tests (node --test "scripts/live/*.test.mjs") belong in the check of
+#     the pull request. Here a failing test would leave the site unwatched.
+#   - Undoing code never undoes a database change. The issue says so.
+name: Live check
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit to check (empty means the newest on main)
+        type: string
+      before:
+        description: Main before that commit (empty means its first parent)
+        type: string
+      dry_run:
+        description: Only look, change nothing
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  AFTER: ${{ inputs.commit || github.sha }}
+  BEFORE: ${{ inputs.before || github.event.before }}
+
+jobs:
+  # Not in the queue below: it is only useful before the new version is live.
+  baseline:
+    name: Record the site before the change
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      baseline: ${{ steps.record.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: record
+        run: node scripts/live/live-check.mjs baseline
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  check:
+    name: Check the site after the change
+    needs: baseline
+    # A missing baseline makes the check less sure, not useless.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    # Longer than two full waits (deploy and site), before and after an undo.
+    timeout-minutes: 60
+    # One at a time, and never stopped halfway: it may be undoing a change.
+    concurrency:
+      group: live-check
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The undo needs the history, and the token that checkout keeps to push.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check, and undo if broken
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            node scripts/live/live-check.mjs check --dry-run
+          else
+            node scripts/live/live-check.mjs check
+          fi
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASELINE: ${{ needs.baseline.outputs.baseline }}
+          DRY_RUN: ${{ inputs.dry_run }}
