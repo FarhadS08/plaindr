@@ -8,8 +8,10 @@
 # A pull request can't loosen the rules it is judged by: once main contains
 # scripts/quality, main's copy measures and compares, with main's ruff rules.
 # This does NOT protect against a pull request that
-#   - changes this workflow file, which GitHub takes from the pull request, or
-#     other parts of the checks. guarded-files.yml runs from main and notices.
+#   - changes this workflow file, which GitHub takes from the pull request.
+#     Whoever merges automatically therefore runs needs-person.mjs from its own
+#     checkout of main. (A workflow that GitHub takes from main would need
+#     pull_request_target, which GitHub blocks in public repositories.)
 #   - removes assertions from its own tests, or contains code that, while being
 #     tested, tampers with its own numbers. Only reading the change shows that.
 # The comparing job runs none of the pull request's code, except in the one
@@ -168,6 +170,31 @@ jobs:
             docker logs backend
             exit 1
           fi
+
+  # Red when the change touches the checks themselves: a person merges those.
+  guarded:
+    name: The checks are unchanged
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Get the proposed build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          fetch-depth: 2 # the merge and main, its first parent
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+
+      - name: Look for changes to the checks, with main's rules
+        run: |
+          git -C head worktree add --detach ../base HEAD^1
+          cd head
+          node ../base/scripts/quality/needs-person.mjs --base HEAD^1 --head HEAD
 
   compare:
     name: Better than before
