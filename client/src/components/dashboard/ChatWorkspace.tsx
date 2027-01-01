@@ -93,6 +93,11 @@ export function ChatWorkspace() {
     ),
     onLookup: answers.ask,
   });
+  // The microphone is only on while its control is on the screen.
+  const canTalk = mode === "voice";
+  useEffect(() => {
+    if (!canTalk) voice.stopSession();
+  }, [canTalk, voice.stopSession]);
 
   /* ───── choosing a conversation ───── */
 
