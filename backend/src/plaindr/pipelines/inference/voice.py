@@ -89,7 +89,7 @@ def query_voice(
     )
     return RAGResponse(
         answer=answer,
-        sources=to_sources(policies),
+        sources=to_sources(policies, store),
         intent=infer_intent(policies, company_filter=None),
         avg_relevance_score=1.0,
     )

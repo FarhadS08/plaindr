@@ -138,7 +138,7 @@ def query(
                 confidence="none",
             )
 
-        sources = to_sources(policies)
+        sources = to_sources(policies, store)
         confidence = "high" if len(policies) <= 5 else "medium"
         prompt = build_answer_prompt(question, policies)
         answer = generate_answer(prompt, settings, system=ANSWER_SYSTEM)
@@ -237,7 +237,7 @@ def _query_stream_events(
         organization_id=organization_id,
     )
     intent = infer_intent(policies, company_filter)
-    sources = to_sources(policies)
+    sources = to_sources(policies, store)
     confidence = "high" if len(policies) <= 5 else "medium"
 
     sources_event = json.dumps({
