@@ -10,6 +10,8 @@ vi.mock("./_core/supabase", () => ({ supabaseAsUser: vi.fn() }));
 const ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 /** The rows that the database deletes, or finds. */
 let rows: unknown[];
+/** The rows it changes, if those are others than it finds. */
+let changed: unknown[] | undefined;
 let requests: URL[];
 
 async function fakeDatabase(input: RequestInfo | URL, init?: RequestInit) {
@@ -17,10 +19,13 @@ async function fakeDatabase(input: RequestInfo | URL, init?: RequestInit) {
   requests.push(url);
   // PostgREST returns the deleted rows only to those who select them.
   const wantsRows = url.searchParams.has("select");
-  if (init?.method === "DELETE" && !wantsRows) {
-    return new Response(null, { status: 204 });
-  }
-  return Response.json(rows);
+  const isChange = init?.method === "DELETE" || init?.method === "PATCH";
+  if (isChange && !wantsRows) return new Response(null, { status: 204 });
+  if (isChange) return Response.json(changed ?? rows);
+  const wantsOne = new Headers(init?.headers)
+    .get("accept")
+    ?.includes("pgrst.object");
+  return Response.json(wantsOne ? rows[0] : rows);
 }
 
 const caller = appRouter.createCaller({
@@ -29,6 +34,7 @@ const caller = appRouter.createCaller({
 
 beforeEach(() => {
   rows = [];
+  changed = undefined;
   requests = [];
   vi.mocked(supabaseAsUser).mockReturnValue(
     createClient("https://db.test", "test-only-not-a-key", {
@@ -54,6 +60,29 @@ describe.each([
     rows = [{ id: ID }];
     await expect(remove()).resolves.toEqual({ success: true });
     expect(requests.at(-1)?.searchParams.get("user_id")).toBe("eq.me");
+  });
+});
+
+describe("in a conversation of an organization the user has left", () => {
+  const changes = {
+    "saving an answer": () =>
+      caller.messages.update({ id: ID, content: "text", sources: [] }),
+    "renaming the conversation": () =>
+      caller.conversations.updateTitle({ id: ID, title: "New" }),
+    "deleting a message": () => caller.messages.delete({ id: ID }),
+    "deleting the conversation": () => caller.conversations.delete({ id: ID }),
+  };
+
+  it.each(Object.entries(changes))("%s fails", async (_, change) => {
+    // They still see it, but the database changes nothing.
+    rows = [{ id: ID, conversation_id: ID }];
+    changed = [];
+    await expect(change()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it.each(Object.entries(changes))("%s works for members", async (_, change) => {
+    rows = [{ id: ID, conversation_id: ID }];
+    await expect(change()).resolves.toEqual({ success: true });
   });
 });
 

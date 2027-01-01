@@ -136,15 +136,19 @@ export async function deleteConversation(conversationId: string): Promise<boolea
     return false;
   }
 
-  const { error: convError } = await supabase
+  const { data: deleted, error: convError } = await supabase
     .from('conversations')
     .delete()
-    .eq('id', conversationId);
+    .eq('id', conversationId)
+    .select('id');
 
   if (convError) {
     console.error('[Supabase] Error deleting conversation:', convError.message, convError.details, convError.hint);
     return false;
   }
+
+  // Without an error, for example after leaving the organization it belongs to.
+  if (!deleted.length) return false;
 
   console.log('[Supabase] Conversation deleted successfully');
   return true;
