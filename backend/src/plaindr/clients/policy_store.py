@@ -19,6 +19,7 @@ import frontmatter
 import yaml
 from rapidfuzz import fuzz, process
 
+from plaindr.clients.policy_ranking import rank_policies
 from plaindr.clients.storage import SupabaseStorageClient, is_not_found
 from plaindr.config import Settings
 from plaindr.models.company import CompanyDocument
@@ -28,27 +29,10 @@ from plaindr.pipelines.feature.refiner import tidy_markdown
 
 logger = logging.getLogger(__name__)
 
-# Maps policy_type values to keywords found in user questions.
-POLICY_TYPE_KEYWORDS: dict[str, list[str]] = {
-    "privacy": ["privacy", "data", "gdpr", "ccpa", "personal", "data protection"],
-    "tos": ["terms", "tos", "service", "agreement", "conditions"],
-    "security": ["security", "vulnerability", "breach", "encryption"],
-    "acceptable_use": ["acceptable", "use policy", "prohibited", "restrictions"],
-}
-
 _FUZZY_SCORE_CUTOFF = 80
 # For names inside a question: high enough that "clause" is not "Claude".
 _TYPO_SCORE_CUTOFF = 85
 _PUNCTUATION = "\"'“”‘’.,;:!?()[]"
-
-# Canonical types come first when ordering a company's bucket — these
-# are the documents users actually compare. Anything else sorts after.
-_TYPE_PRIORITY: dict[str, int] = {
-    "privacy": 0,
-    "tos": 1,
-    "security": 2,
-    "acceptable_use": 3,
-}
 
 
 def _normalize_for_match(url: str) -> str:
@@ -74,15 +58,6 @@ def _normalize_for_match(url: str) -> str:
     if parsed.query:
         base = f"{base}?{parsed.query}"
     return base
-
-
-def _policy_sort_key(p: PolicyDocument) -> tuple[int, int, str]:
-    """Sort key: canonical type first, newest version next, stable URL."""
-    return (
-        _TYPE_PRIORITY.get(p.policy_type, 99),
-        -p.version,
-        str(p.source_url),
-    )
 
 
 def _round_robin(buckets: list[list[PolicyDocument]]) -> list[PolicyDocument]:
@@ -412,27 +387,24 @@ class PolicyStore:
         For multi-company queries ("compare X and Y") the result is
         round-robin interleaved so that the retriever's ``[:N]`` cap
         always spans every detected company. Before the interleave,
-        each company's bucket is sorted with canonical policy types
-        (privacy, tos, security, acceptable_use) first so the most
-        comparison-worthy documents land in the top slots.
+        each company's policies are ranked by the question, because that
+        cap drops the rest. Only an explicit ``policy_type_filter``
+        leaves out the other types.
         """
         companies = self._resolve_companies(question, company_filter)
         if not companies:
             return []
 
-        detected_type = (
-            policy_type_filter or self._detect_policy_type(question)
-        )
         buckets: list[list[PolicyDocument]] = []
         for company in companies:
             owned = self.get_policies_by_company(company.id)
-            if detected_type:
-                typed = [p for p in owned if p.policy_type == detected_type]
+            if policy_type_filter:
+                typed = [p for p in owned if p.policy_type == policy_type_filter]
                 # Fall back to the company's full bucket rather than drop
                 # them entirely — a type-less entry is better than a
                 # missing side in a comparison.
                 owned = typed or owned
-            buckets.append(sorted(owned, key=_policy_sort_key))
+            buckets.append(rank_policies(question, owned, company.name))
 
         return _round_robin(buckets)
 
@@ -736,11 +708,6 @@ class PolicyStore:
         return []
 
     @staticmethod
-    def _cut_out(text: str, name: str) -> str:
-        """Remove a name, without joining the words around it to a new one."""
-        return re.sub(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", "\n", text)
-
-    @staticmethod
     def _word_boundary_match(haystack_lower: str, needle: str) -> bool:
         """True if needle appears in haystack on word boundaries."""
         if not needle or len(needle) < 2:
@@ -753,6 +720,11 @@ class PolicyStore:
                 return True
             idx = haystack_lower.find(needle, idx + 1)
         return False
+
+    @staticmethod
+    def _cut_out(text: str, name: str) -> str:
+        """Remove a name, without joining the words around it to a new one."""
+        return re.sub(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", "\n", text)
 
     @staticmethod
     def _written_as_name(question: str, word: str) -> bool:
@@ -872,19 +844,6 @@ class PolicyStore:
                     best_score = match[1]
                     best = candidates[match[2]][1]
         return best
-
-    def _detect_policy_type(self, question: str) -> str | None:
-        """Detect a policy type from keywords in the question."""
-        q_lower = question.lower()
-        for ptype, keywords in POLICY_TYPE_KEYWORDS.items():
-            for kw in keywords:
-                # "tos" is also inside "photos". The others may match part
-                # of a word, as in "services" and "agreements".
-                if kw == "tos" and not self._word_boundary_match(q_lower, kw):
-                    continue
-                if kw in q_lower:
-                    return ptype
-        return None
 
     # ── Private: Date Parsing ────────────────────────────────
 

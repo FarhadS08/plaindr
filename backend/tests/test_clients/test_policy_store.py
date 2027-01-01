@@ -10,6 +10,7 @@ import yaml
 
 from plaindr.clients.policy_store import PolicyStore
 from plaindr.models.company import CompanyDocument
+from plaindr.models.policy import PolicyDocument
 from plaindr.utils.hashing import md5_hash
 
 # ── Test data ───────────────────────────────────────────
@@ -346,8 +347,6 @@ class TestSelectPolicies:
         other. This caused the Claude/ChatGPT comparison to return
         only ChatGPT sources and miss Anthropic entirely.
         """
-        from plaindr.models.policy import PolicyDocument
-
         def _mk(company_id: UUID, idx: int, ptype: str) -> PolicyDocument:
             content = ("x" * 200) + f" policy {idx}"
             return PolicyDocument(
@@ -374,26 +373,63 @@ class TestSelectPolicies:
 
 
 class TestPolicyTypeInAQuestion:
-    @pytest.mark.parametrize(("question", "types"), [
-        ("What does Acme Corp do with my photos?", {"privacy", "tos"}),
-        ("What do Acme Corp's ToS say?", {"tos"}),
-        ("Who owns my photos under the TOS of Acme Corp?", {"tos"}),
-        ("Which services does Acme Corp offer?", {"tos"}),
-    ])
-    def test_photos_are_not_terms_of_service(
-        self, mock_storage: MagicMock, mock_settings: MagicMock,
-        question: str, types: set[str],
-    ) -> None:
+    @pytest.fixture
+    def acme(self, mock_storage: MagicMock, mock_settings: MagicMock) -> PolicyStore:
+        """Acme Corp with one policy of each type."""
         mock_storage.download_all_policies.return_value = {
             f"{kind}.md": _build_policy_md(
                 f"https://acme.example.com/{kind}", "Acme Corp", COMPANY_A_ID,
                 kind, f"{_CONTENT_A} {kind}",
             )
-            for kind in ("privacy", "tos")
+            for kind in ("privacy", "tos", "security")
         }
         store = PolicyStore(mock_storage, mock_settings)
         store.load()
-        assert {p.policy_type for p in store.select_policies(question)} == types
+        return store
+
+    @pytest.mark.parametrize(("question", "first"), [
+        ("What does Acme Corp do with my photos?", "privacy"),
+        ("What do Acme Corp's ToS say?", "tos"),
+        ("Who owns my photos under the TOS of Acme Corp?", "tos"),
+        ("Which services does Acme Corp offer?", "tos"),
+        ("Is my data encrypted at Acme Corp?", "security"),
+        ("What happens after a data breach at Acme Corp?", "security"),
+        ("Do the terms of Acme Corp let them train on my data?", "tos"),
+    ])
+    def test_the_type_decides_the_order_but_hides_nothing(
+        self, acme: PolicyStore, question: str, first: str,
+    ) -> None:
+        """"data" used to leave only the privacy policy to answer from."""
+        types = [p.policy_type for p in acme.select_policies(question)]
+        assert types[0] == first
+        assert set(types) == {"privacy", "tos", "security"}
+
+    def test_a_chosen_type_is_strict(self, acme: PolicyStore) -> None:
+        found = acme.select_policies(
+            "Is my data encrypted at Acme Corp?", policy_type_filter="tos"
+        )
+        assert [p.policy_type for p in found] == ["tos"]
+
+
+class TestMorePoliciesThanFit:
+    def test_each_company_brings_its_best_ones(self, store: PolicyStore) -> None:
+        """The answer reads eight documents, so both sides need the right four."""
+        for company_id in (COMPANY_A_ID, COMPANY_B_ID):
+            for topic in [f"a-topic-{i}" for i in range(20)] + ["z-cookies"]:
+                url = f"https://example.com/{company_id}/{topic}"
+                store.register_policy(
+                    PolicyDocument(
+                        id=md5_hash(url),
+                        author_id=company_id,
+                        title="Policy",
+                        policy_type="privacy",
+                        source_url=url,
+                        content="x" * 60,
+                    )
+                )
+        found = store.select_policies("How do Acme Corp and Globex use cookies?")
+        assert [p.author_id for p in found[:8]].count(COMPANY_A_ID) == 4
+        assert all("z-cookies" in str(p.source_url) for p in found[:2])
 
 
 # ── Recognising companies in a question ────────────────
