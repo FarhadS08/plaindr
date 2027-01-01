@@ -9,15 +9,17 @@ Satisfies all three protocols:
 
 import logging
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import Any
 from urllib.parse import urlparse
 
 import requests
 from firecrawl import FirecrawlApp
 from firecrawl.v2.utils.error_handler import FirecrawlError, PaymentRequiredError
 from pydantic import BaseModel
-from urllib3.exceptions import ReadTimeoutError
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ReadTimeoutError
 
 from plaindr.clients._shared import (
     COOKIE_SELECTORS,
@@ -29,11 +31,21 @@ from plaindr.clients._shared import (
     is_policy_iframe,
     left_the_page,
 )
-from plaindr.clients.protocol import AgentTimeoutError, OutOfCreditsError
+from plaindr.clients.protocol import (
+    AgentTimeoutError,
+    NoAnswerError,
+    OutOfCreditsError,
+)
 from plaindr.config import Settings
 from plaindr.utils.url_guard import public_http_client
 
 logger = logging.getLogger(__name__)
+
+# Firecrawl gives up on a page after five minutes at most, so its own answer
+# comes first. Without a limit, a silent connection would block the whole run.
+_PAGE_REQUEST_TIMEOUT = 360  # seconds
+_PAGE_MAX_ATTEMPTS = 3
+_PAGE_RETRY_BASE_DELAY = 0.5  # seconds, doubles each retry
 
 _AGENT_TIMEOUT = 120  # seconds for the whole job
 _AGENT_REQUEST_TIMEOUT = 60  # seconds for one request about it
@@ -74,6 +86,34 @@ def _agent_timeouts_checked() -> Iterator[None]:
         raise
 
 
+def _was_not_taken(error: Exception) -> bool:
+    """Whether a request never got to Firecrawl, so nothing was paid for."""
+    if isinstance(error, FirecrawlError):
+        return error.status_code == 502
+    refused = isinstance(error, requests.ConnectionError) and any(
+        isinstance(arg, MaxRetryError) and isinstance(arg.reason, NewConnectionError)
+        for arg in error.args
+    )
+    return refused or isinstance(error, requests.ConnectTimeout)
+
+
+def _request_page(request: Callable[..., Any], url: str, **options: Any) -> Any:
+    """Send a request that costs credits, again only if it wasn't taken."""
+    for attempt in range(1, _PAGE_MAX_ATTEMPTS + 1):
+        try:
+            with _credits_checked():
+                return request(url, **options)
+        except Exception as e:
+            if not _was_not_taken(e):
+                if isinstance(e, requests.RequestException):
+                    raise NoAnswerError(f"No answer from Firecrawl: {e}") from e
+                raise
+            if attempt == _PAGE_MAX_ATTEMPTS:
+                raise
+        time.sleep(_PAGE_RETRY_BASE_DELAY * (2 ** (attempt - 1)))
+    raise AssertionError("unreachable")
+
+
 class PolicyExtraction(BaseModel):
     """Schema for Spark agent policy extraction output."""
 
@@ -93,9 +133,13 @@ class FirecrawlClient:
 
     def __init__(self, settings: Settings) -> None:
         api_key = settings.firecrawl_api_key.get_secret_value()
-        self._app = FirecrawlApp(api_key=api_key)
+        # The library would repeat a request that timed out, and pay for the page
+        # again. _request_page decides instead when to send one again.
+        self._app = FirecrawlApp(
+            api_key=api_key, timeout=_PAGE_REQUEST_TIMEOUT, max_retries=1
+        )
         # Requests about an agent job are short, but scraping a page may take
-        # minutes. So only the agent's client gets a limit for each request.
+        # minutes, so the agent's client has a limit of its own.
         self._agent_app = FirecrawlApp(
             api_key=api_key, timeout=_AGENT_REQUEST_TIMEOUT
         )
@@ -106,13 +150,13 @@ class FirecrawlClient:
         Requests Markdown format to preserve heading hierarchy
         of legal clauses. Strips non-main content by default.
         """
-        with _credits_checked():
-            result = self._app.scrape(
-                url,
-                formats=["markdown"],
-                only_main_content=True,
-                max_age=0,  # read live, never a stored copy
-            )
+        result = _request_page(
+            self._app.scrape,
+            url,
+            formats=["markdown"],
+            only_main_content=True,
+            max_age=0,  # read live, never a stored copy
+        )
         markdown = result.markdown or ""
         if not markdown:
             logger.warning("No markdown returned for %s", url)
@@ -166,14 +210,14 @@ class FirecrawlClient:
             # 6. Final scrape to capture fully-rendered content
             {"type": "scrape"},
         ]
-        with _credits_checked():
-            result = self._app.scrape(
-                url,
-                formats=["markdown"],
-                actions=actions,
-                wait_for=3000,
-                max_age=0,
-            )
+        result = _request_page(
+            self._app.scrape,
+            url,
+            formats=["markdown"],
+            actions=actions,
+            wait_for=3000,
+            max_age=0,
+        )
         returns = (result.actions or {}).get("javascriptReturns") or []
         landed = returns[0].get("value") if returns else None
         ended = result.metadata.url if result.metadata else None
@@ -220,7 +264,8 @@ class FirecrawlClient:
         Returns deduplicated, sorted list of discovered URLs.
         """
         try:
-            result = self._app.map(
+            result = _request_page(
+                self._app.map,
                 domain_url,
                 search=self._MAP_SEARCH_TERMS,
                 limit=self._MAP_URL_LIMIT,

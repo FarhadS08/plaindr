@@ -24,6 +24,7 @@ from enum import Enum
 from plaindr.clients.protocol import (
     AgentProtocol,
     AgentTimeoutError,
+    NoAnswerError,
     OutOfCreditsError,
     ScraperProtocol,
 )
@@ -342,6 +343,9 @@ def _scrape_basic_with_retry(
             )
         except OutOfCreditsError:
             raise  # asking again gets the same answer
+        except NoAnswerError as e:
+            logger.warning("Basic scrape of %s not repeated: %s", task.policy_url, e)
+            return ""
         except Exception as e:
             last_error = e
             logger.warning(
@@ -478,6 +482,9 @@ def _scrape_single_iframe(
                 )
                 return text.strip()
             return None  # Empty response is not retryable
+        except NoAnswerError as e:
+            logger.warning("Iframe scrape of %s not repeated: %s", iframe_url, e)
+            return None
         except Exception as e:
             logger.warning(
                 "Iframe scrape attempt %d/%d failed for %s: %s",

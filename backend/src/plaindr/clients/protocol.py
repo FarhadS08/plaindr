@@ -28,6 +28,13 @@ class AgentTimeoutError(Exception):
     """The AI agent didn't finish a page in time. Trying again costs money again."""
 
 
+class NoAnswerError(Exception):
+    """The scraping service took a request, but its answer never arrived.
+
+    The page may be paid for already, so asking again could cost money again.
+    """
+
+
 @runtime_checkable
 class ScraperProtocol(Protocol):
     """Contract for page-level scraping operations.
