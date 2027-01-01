@@ -98,7 +98,9 @@ _EVERYDAY_NAMES: frozenset[str] = frozenset({
     "remove", "together", "workspace", "you",
 })
 # A product of another company has this name: "Claude Opus" isn't OpusClip.
-_SHARED_NAMES: frozenset[str] = frozenset({"opus"})
+_SHARED_NAMES: dict[str, re.Pattern[str]] = {
+    "opus": re.compile(r"\bclaude [\d. ]*opus\b"),
+}
 # These also follow "and" in ordinary sentences: "open Claude and copy my text".
 _EVERYDAY_VERBS: frozenset[str] = frozenset({"copy", "get", "imagine", "remove", "you"})
 
@@ -682,9 +684,17 @@ class PolicyStore:
                 matches = self._word_boundary_match(
                     q_lower, host
                 ) or self._word_boundary_match(q_lower, spaced)
+                if not _SHARED_NAMES[label].search(q_lower):
+                    everyday[company.id] = label
             else:
-                matches = len(label) >= 3 and self._word_boundary_match(
-                    q_rest, label
+                # Cut out with a longer name ("github copilot"), it counts only
+                # next to the rest of its own: "Microsoft and GitHub Copilot".
+                rest = company.name.lower().replace(label, "").strip()
+                matches = len(label) >= 3 and (
+                    label in names
+                    or self._word_boundary_match(q_rest, label)
+                    or self._word_boundary_match(q_lower, label)
+                    and self._word_boundary_match(q_rest, rest)
                 )
             if matches:
                 found[company.id] = company

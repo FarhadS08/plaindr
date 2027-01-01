@@ -47,13 +47,13 @@ _IGNORED = frozenset(re.findall(
     " have how i if in into is it its may me my not of on or our say says should so"
     " tell that the their them they this to us was we what when which who will with"
     " would you your use used uses user users policy policies terms legal article"
-    " articles html pdf www com data personal information",
+    " articles html pdf www com data personal information service services",
 ))
 
 
 def _stem(word: str) -> str:
     """Cut the ending, so that "deleting" and "deleted" are the same word."""
-    if word.endswith("s") and not word.endswith("ss"):
+    if len(word) > 2 and word.endswith("s") and not word.endswith("ss"):
         word = word[:-1]
     for ending in ("ing", "ion", "ed", "er", "or", "e"):
         if word.endswith(ending) and len(word) - len(ending) >= 3:
@@ -93,8 +93,10 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
 }
 
 _DATE = re.compile(r"(?<!\d)((?:19|20)\d\d)(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])(?!\d)")
+# "the old Gemini terms", but not "my previous chats" or "how old must I be"
 _ASKS_FOR_OLD = re.compile(
-    r"\b(?:archived?|earlier|former|previous|older? (?:version|terms|polic|privacy))"
+    r"(?<!how )\b(?:archived|earlier|former|older|old|previous)(?: \w+){0,2}"
+    r" (?:version|terms|polic|privacy)"
 )
 
 
@@ -110,6 +112,7 @@ def rank_policies(
         for word in set(_split(asked)) - _IGNORED - names
     ]
     types = _types_in(asked)
+    asks_for_old = _ASKS_FOR_OLD.search(asked) is not None
     # A word that is in every address says nothing, a rare one a lot.
     weights = [
         math.log(1 + len(policies) / max(1, sum(bool(t & w) for w in words.values())))
@@ -122,11 +125,11 @@ def rank_policies(
         score = sum(w for t, w in zip(topics, weights, strict=True) if t & found)
         if policy.policy_type in types:
             score += _TYPE_BONUS
-        if _is_main_page(url):
+        is_old = _is_old_version(url)
+        if _is_main_page(url) or (is_old and asks_for_old):
             score += _MAIN_PAGE_BONUS
-        outdated = _is_old_version(url) and not (
-            _ASKS_FOR_OLD.search(asked)
-            or any(year in asked for year in _DATE.findall(url))
+        outdated = is_old and not (
+            asks_for_old or any(year in asked for year in _DATE.findall(url))
         )
         priority = _TYPE_PRIORITY.get(policy.policy_type, 99)
         return outdated, -score, priority, -policy.version, url
@@ -162,7 +165,8 @@ def _company_label(policy: PolicyDocument) -> str:
 
 
 def _split(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower())
+    """Words without the 's of a name, also not its rest in an address."""
+    return re.findall(r"[a-z0-9]{2,}", re.sub(r"['’]s\b", "", text.lower()))
 
 
 def _is_main_page(url: str) -> bool:

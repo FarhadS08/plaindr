@@ -439,6 +439,7 @@ class TestMorePoliciesThanFit:
 # a common word looks similar.
 _KNOWN = {
     "Adobe Express": "",
+    "Anthropic (platform)": "https://www.anthropic.com/",
     "Box AI": "https://www.box.com/ai",
     "Canva": "https://canva.com/",
     "Character.AI": "https://character.ai/",
@@ -470,6 +471,7 @@ _KNOWN = {
     "You.com": "https://you.com/",
 }
 _ALIASES = {
+    "Claude": ["Anthropic"],
     "ChatGPT": ["OpenAI", "GPT"],
     "GitHub Copilot": ["GitHub"],
     "Google Gemini": ["Google", "Gemini", "Bard"],
@@ -622,6 +624,7 @@ class TestCompaniesInAQuestion:
         "Which is stricter, copy or jasper?",
         "Compare box, canva and claude",
         "Who writes better: ChatGPT vs copy editors?",
+        "Compare Opus and Canva",
     ])
     def test_an_unclear_comparison_is_left_to_the_planner(
         self, named: PolicyStore, question: str,
@@ -655,17 +658,30 @@ class TestCompaniesInAQuestion:
          {"GitHub Copilot", "Microsoft Copilot"}),
         ("Compare GitHub Copilot with Copilot",
          {"GitHub Copilot", "Microsoft Copilot"}),
+        ("Compare Microsoft and GitHub Copilot",
+         {"GitHub Copilot", "Microsoft Copilot"}),
         ("Does Claude Opus train on my chats?", {"Claude"}),
         ("Does Claude 4.5 Opus train on my chats?", {"Claude"}),
         ("Who owns clips made with OpusClip?", {"OpusClip"}),
         ("Who owns clips made with Opus Clip?", {"OpusClip"}),
         ("What does opus.pro log?", {"OpusClip"}),
         ("Compare Claude Opus and Opus Clip", {"Claude", "OpusClip"}),
+        ("Compare Claude Opus and ChatGPT", {"Claude", "ChatGPT"}),
     ])
     def test_a_shared_word_does_not_add_another_company(
         self, named: PolicyStore, question: str, companies: set[str],
     ) -> None:
         assert self._companies(named, question) == companies
+
+    @pytest.mark.parametrize("question", [
+        "What does Anthropic's acceptable use policy say?",
+        "What does anthropic.com log?",
+    ])
+    def test_a_name_that_two_entries_share_finds_both(
+        self, named: PolicyStore, question: str,
+    ) -> None:
+        """Anthropic's own policies are not in Claude's entry."""
+        assert self._companies(named, question) == {"Claude", "Anthropic (platform)"}
 
     @pytest.mark.parametrize(("question", "company"), [
         ("Does chatgtp train on my chats?", "ChatGPT"),
