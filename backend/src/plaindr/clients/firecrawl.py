@@ -97,6 +97,14 @@ def _was_not_taken(error: Exception) -> bool:
     return refused or isinstance(error, requests.ConnectTimeout)
 
 
+def _has_lost_answer(error: Exception) -> bool:
+    """Whether Firecrawl may have read, and charged for, a page we never got."""
+    if isinstance(error, FirecrawlError):
+        # A server in between stopped waiting. 524 is Cloudflare's own code.
+        return error.status_code in (504, 524)
+    return isinstance(error, requests.RequestException)
+
+
 def _request_page(request: Callable[..., Any], url: str, **options: Any) -> Any:
     """Send a request that costs credits, again only if it wasn't taken."""
     for attempt in range(1, _PAGE_MAX_ATTEMPTS + 1):
@@ -105,7 +113,7 @@ def _request_page(request: Callable[..., Any], url: str, **options: Any) -> Any:
                 return request(url, **options)
         except Exception as e:
             if not _was_not_taken(e):
-                if isinstance(e, requests.RequestException):
+                if _has_lost_answer(e):
                     raise NoAnswerError(f"No answer from Firecrawl: {e}") from e
                 raise
             if attempt == _PAGE_MAX_ATTEMPTS:

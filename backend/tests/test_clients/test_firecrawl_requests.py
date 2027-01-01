@@ -56,7 +56,12 @@ def test_every_request_has_a_time_limit(post, client) -> None:
     assert all(limit and limit > 300 for limit in limits)
 
 
-@pytest.mark.parametrize("error", [SILENT, DROPPED], ids=["silent", "dropped"])
+@pytest.mark.parametrize(
+    "error",
+    [SILENT, DROPPED, *([SimpleNamespace(ok=False, status_code=s, json=dict)]
+                        for s in (504, 524))],
+    ids=["silent", "dropped", "504", "524"],
+)
 def test_a_page_that_may_be_paid_for_is_not_requested_again(
     post, client, error
 ) -> None:
