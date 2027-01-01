@@ -3,23 +3,35 @@
  * failed for lack of BACKEND_URL without a single log line, while visitors
  * closing their browser showed up as errors with a full stack trace.
  */
+import fs from "node:fs";
 import { createServer, type Server } from "node:http";
 import net, { type AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./_core/app";
 import { ENV, missingSettings } from "./_core/env";
+import { serveStatic } from "./_core/static";
 import { verifySupabaseSession } from "./_core/supabaseAuth";
 
 vi.mock("./_core/supabaseAuth", () => ({ verifySupabaseSession: vi.fn() }));
 
+let dist: string;
 let server: Server;
 let port: number;
 
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), "plaindr-dist-"));
+  fs.writeFileSync(path.join(dist, "index.html"), "<title>Plaindr</title>");
   const app = createApp();
   app.set("env", "production"); // Express prints nothing in test mode
+  app.get("/half", (_req, res, next) => {
+    res.write("half an answer");
+    next(new Error("the rest is missing"));
+  });
+  serveStatic(app, dist);
   server = createServer(app);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   port = (server.address() as AddressInfo).port;
@@ -28,6 +40,7 @@ beforeEach(async () => {
 afterEach(() => {
   server.closeAllConnections();
   server.close();
+  fs.rmSync(dist, { recursive: true });
   vi.restoreAllMocks();
 });
 
@@ -95,6 +108,53 @@ describe("broken requests", () => {
     expect(await response.text()).not.toContain("node_modules");
     await vi.waitFor(() => expect(logged("warn")).toHaveLength(1));
     expect(logged("error")).toEqual([]);
+  });
+});
+
+describe("pages and files", () => {
+  it.each([
+    "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 50\r\n\r\nhalf",
+    "POST /sign-in HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab",
+    "GET /robots.txt HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\na",
+  ])("logs no error when a caller ends a request halfway: %j", async half => {
+    await new Promise<void>(resolve => {
+      const socket = net.connect(port, "127.0.0.1", () => socket.end(half));
+      socket.on("error", () => {}).on("close", () => resolve());
+      socket.resume();
+    });
+    // The next answer comes after whatever the first request led to.
+    expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+
+    expect(logged("error")).toEqual([]);
+    expect(logged("warn").length).toBeLessThanOrEqual(1);
+    expect(logged("warn").join()).not.toContain("\n");
+  });
+
+  it.each([
+    ["a missing", () => {}],
+    // A link to itself can't be read by anybody, not even by root.
+    ["an unreadable", (file: string) => fs.symlinkSync(file, file)],
+  ])("logs %s index.html as our error", async (_, replace) => {
+    const file = path.join(dist, "index.html");
+    fs.rmSync(file);
+    replace(file);
+
+    const response = await fetch(`http://127.0.0.1:${port}/dashboard`);
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Internal server error" });
+    expect(logged("error")).toHaveLength(1);
+    expect(logged("error")[0]).toContain("[http] GET /dashboard failed:");
+    expect(logged("warn")).toEqual([]);
+  });
+
+  it("cuts an answer that fails halfway, and logs it once", async () => {
+    const answer = fetch(`http://127.0.0.1:${port}/half`).then(r => r.text());
+
+    await expect(answer).rejects.toThrow();
+    expect(logged("error")).toEqual([
+      expect.stringContaining("[http] GET /half failed:"),
+    ]);
   });
 });
 

@@ -2,6 +2,7 @@ import express, { type Express } from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { handleRequestError } from "./errors";
 
 // import.meta.dirname needs Node >= 20.11; derive it portably.
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -47,4 +48,8 @@ export function serveStatic(app: Express, distPath = defaultDistPath()) {
     }
     res.sendFile(path.resolve(distPath, "index.html"));
   });
+
+  // Express only passes errors on to handlers that were added later, so the
+  // one in ./app.ts doesn't see what goes wrong here.
+  app.use(handleRequestError);
 }
