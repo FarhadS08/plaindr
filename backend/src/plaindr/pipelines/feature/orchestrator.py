@@ -19,6 +19,7 @@ from plaindr.clients.policy_store import PolicyStore
 from plaindr.clients.protocol import AgentProtocol, ScraperProtocol
 from plaindr.clients.storage import SupabaseStorageClient
 from plaindr.config import Settings
+from plaindr.models.company import CompanyDocument
 from plaindr.models.policy import PolicyDocument
 from plaindr.pipelines.feature.content_validator import validate_content
 from plaindr.pipelines.feature.csv_loader import ScrapingTask, load_and_explode
@@ -77,8 +78,9 @@ def run_full_pipeline(
         companies, tasks = load_and_explode(csv_path)
         result.tasks_from_csv = len(tasks)
 
-        # 2. Register companies in the store
-        result.companies_upserted = store.upsert_companies(companies)
+        # 2. Register the companies that the store doesn't have yet
+        new_companies = _reuse_known_companies(companies, tasks, store)
+        result.companies_upserted = store.upsert_companies(new_companies)
 
         # 3. Pre-scrape URL discovery (requires Firecrawl)
         if discovery is not None:
@@ -126,6 +128,21 @@ def run_full_pipeline(
     logger.info("Pipeline complete: %s", result.summary())
     write_completeness_report(result, "ingest")
     return result
+
+
+def _reuse_known_companies(
+    companies: list[CompanyDocument], tasks: list[ScrapingTask], store: PolicyStore
+) -> list[CompanyDocument]:
+    """Give the tasks of known companies their saved id; returns the new companies.
+
+    Every reading of the CSV makes up new ids, so the name decides. It has to be
+    the same: a similar one may belong to another company.
+    """
+    known = {c.name.lower(): c for c in reversed(store.list_companies())}
+    saved_ids = {c.id: known.setdefault(c.name.lower(), c).id for c in companies}
+    for task in tasks:
+        task.company_id = saved_ids[task.company_id]
+    return [c for c in companies if saved_ids[c.id] == c.id]
 
 
 def run_rescrape(settings: Settings) -> PipelineResult:

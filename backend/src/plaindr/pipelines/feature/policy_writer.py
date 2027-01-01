@@ -25,7 +25,7 @@ from plaindr.pipelines.inference.differ import (
     diff_summary_stats,
     diff_to_unified_text,
 )
-from plaindr.utils.hashing import semantic_hash
+from plaindr.utils.hashing import md5_hash, semantic_hash
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +64,12 @@ def save_policy(
     """
     saved = store.get_policy_by_source_url(str(doc.source_url))
     company = store.get_company_name(doc.author_id) or doc.title
-    file = _file_for(doc, saved, company)
 
     # Archiving comes first: if it fails, the only copy of the old text must
     # not be overwritten. The change is then found again next week.
     replacement = None
     try:
+        file = _file_for(doc, saved, company, settings, storage)
         if saved is not None:
             replacement = _replace(saved, doc, company, file, settings, storage)
             if replacement is None:
@@ -217,7 +217,11 @@ def _archive(
 
 
 def _file_for(
-    doc: PolicyDocument, saved: PolicyDocument | None, company: str
+    doc: PolicyDocument,
+    saved: PolicyDocument | None,
+    company: str,
+    settings: Settings,
+    storage: SupabaseStorageClient,
 ) -> _File:
     # Go back to the same file: the names of two pages can be equal (/terms/en
     # and /privacy/en), and then one would replace the other.
@@ -225,7 +229,13 @@ def _file_for(
         return _File(*saved.storage_path.split("/", 1))
     last_part = urlparse(str(doc.source_url)).path.strip("/").split("/")[-1]
     name = _slugify(last_part or doc.policy_type) or doc.policy_type
-    return _File(_slugify(company), f"{name}.md")
+    folder = _slugify(company)
+    if saved is None:
+        # Ask storage, not the store: it leaves out files that it can't read.
+        files = storage.list_files(settings.policies_bucket, folder)
+        if f"{folder}/{name}.md" in {f["name"] for f in files}:
+            name = f"{name}-{md5_hash(str(doc.source_url))[:8]}"
+    return _File(folder, f"{name}.md")
 
 
 def _slugify(name: str) -> str:
