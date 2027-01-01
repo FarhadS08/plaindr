@@ -14,7 +14,8 @@ export function ConversationItem({
   updatedAt: string;
   active: boolean;
   onClick: () => void;
-  onDelete: () => void;
+  /** Missing for a conversation that the user may only read. */
+  onDelete?: () => void;
 }) {
   return (
     <div
@@ -52,23 +53,25 @@ export function ConversationItem({
           </span>
         </div>
       </button>
-      <button
-        type="button"
-        onClick={e => {
-          e.stopPropagation();
-          onDelete();
-        }}
-        aria-label="Delete conversation"
-        title="Delete conversation"
-        className={cn(
-          "absolute top-1.5 right-1.5 h-6 w-6 grid place-items-center rounded",
-          "text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10",
-          revealOnHover,
-          "max-lg:opacity-100 max-lg:pointer-events-auto"
-        )}
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-      </button>
+      {onDelete && (
+        <button
+          type="button"
+          onClick={e => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          aria-label="Delete conversation"
+          title="Delete conversation"
+          className={cn(
+            "absolute top-1.5 right-1.5 h-6 w-6 grid place-items-center rounded",
+            "text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10",
+            revealOnHover,
+            "max-lg:opacity-100 max-lg:pointer-events-auto"
+          )}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 }

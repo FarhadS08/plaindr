@@ -84,21 +84,21 @@ const CONCEPTS: Concept[] = [
     id: "training",
     label: "Training opt-out",
     keywords:
-      /\b(training|train\s+(?:our|the)\s+model|model\s+improvement|fine-?tun|do\s+not\s+train)\b/i,
+      /\b(training|trained|train\s+(?:our|the)\s+models?|model\s+improvements?|fine-?tun(?:e[sd]?|ing)|do\s+not\s+train)\b/i,
     question:
       "Which AI tools changed their training-data or model-improvement clauses this month?",
   },
   {
     id: "retention",
     label: "Data retention",
-    keywords: /\b(retention|retain|how\s+long|storage\s+duration|keep\s+your\s+data)\b/i,
+    keywords: /\b(retention|retain(?:s|ed|ing)?|how\s+long|storage\s+duration|keep\s+your\s+data)\b/i,
     question:
       "Which AI tools adjusted data-retention periods this month?",
   },
   {
     id: "third-party",
     label: "Third-party sharing",
-    keywords: /\b(third[-\s]?part|subprocessor|sub-?processor|data\s+shar|disclos)\b/i,
+    keywords: /\b(third[-\s]?part(?:y|ies)|sub-?processors?|data\s+sharing|disclos(?:e[sd]?|ing|ures?))\b/i,
     question:
       "Which AI tools updated their third-party or subprocessor policies this month?",
   },
@@ -112,26 +112,26 @@ const CONCEPTS: Concept[] = [
   {
     id: "deletion",
     label: "Deletion rights",
-    keywords: /\b(deletion|delete|erasure|right\s+to\s+be\s+forgotten)\b/i,
+    keywords: /\b(deletions?|delet(?:e[sd]?|ing)|erasure|right\s+to\s+be\s+forgotten)\b/i,
     question: "Which AI tools changed deletion or erasure clauses this month?",
   },
   {
     id: "security",
     label: "Security & breach",
-    keywords: /\b(security|encryption|breach|incident\s+notification|vulnerability)\b/i,
+    keywords: /\b(security|encryption|encrypt(?:s|ed|ing)?|breach(?:es)?|incident\s+notifications?|vulnerabilit(?:y|ies))\b/i,
     question:
       "Which AI tools updated security, encryption or breach-notification terms this month?",
   },
   {
     id: "minors",
     label: "Child / minor use",
-    keywords: /\b(child|minor|under\s+13|under\s+16|parental\s+consent)\b/i,
+    keywords: /\b(child(?:ren)?|minors?|under\s+13|under\s+16|parental\s+consent)\b/i,
     question: "Which AI tools updated minor-use or parental-consent clauses this month?",
   },
   {
     id: "advertising",
     label: "Advertising & marketing",
-    keywords: /\b(advertis|marketing\s+communications|promotional)\b/i,
+    keywords: /\b(advertis(?:e[sd]?|ing|ers?|ements?)|marketing\s+communications?|promotional|promotions?)\b/i,
     question: "Which AI tools adjusted advertising or marketing clauses this month?",
   },
 ];

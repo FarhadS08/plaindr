@@ -94,6 +94,8 @@ export default function History() {
   // Title editing state
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingTitleValue, setEditingTitleValue] = useState("");
+  // The list can be off the screen, so the header has an editor of its own.
+  const [editingPlace, setEditingPlace] = useState<"list" | "header">("list");
   const titleInputRef = useRef<HTMLInputElement>(null);
   
   // Title regeneration state
@@ -259,7 +261,7 @@ export default function History() {
       titleInputRef.current.focus();
       titleInputRef.current.select();
     }
-  }, [editingTitleId]);
+  }, [editingTitleId, editingPlace]);
 
   // Fetch messages when a conversation is selected
   const handleSelectConversation = (conversation: supabaseService.Conversation) => {
@@ -286,8 +288,13 @@ export default function History() {
     }
   };
 
-  const handleStartEditTitle = (conv: supabaseService.Conversation, e: React.MouseEvent) => {
+  const handleStartEditTitle = (
+    conv: supabaseService.Conversation,
+    e: React.MouseEvent,
+    place: "list" | "header",
+  ) => {
     e.stopPropagation();
+    setEditingPlace(place);
     setEditingTitleId(conv.id);
     setEditingTitleValue(conv.title || '');
   };
@@ -321,6 +328,37 @@ export default function History() {
       handleCancelEdit();
     }
   };
+
+  // Shown in only one place at a time: two fields would save over each other.
+  const titleEditor = (convId: string) => (
+    <div className="flex items-center gap-1">
+      <Input
+        ref={titleInputRef}
+        type="text"
+        aria-label="Title"
+        value={editingTitleValue}
+        onChange={(e) => setEditingTitleValue(e.target.value)}
+        onKeyDown={(e) => handleTitleKeyDown(e, convId)}
+        onBlur={() => handleSaveTitle(convId)}
+        className="h-6 text-sm px-1 py-0 border-0 bg-background/50 focus-visible:ring-1"
+        disabled={updateTitleMutation.isPending}
+      />
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-6 w-6 rounded-full"
+        aria-label="Save title"
+        onClick={(e) => handleSaveTitle(convId, e)}
+        disabled={updateTitleMutation.isPending}
+      >
+        {updateTitleMutation.isPending ? (
+          <Loader2 className="w-3 h-3 animate-spin" />
+        ) : (
+          <Check className="w-3 h-3 text-green-500" />
+        )}
+      </Button>
+    </div>
+  );
 
   if (authLoading) {
     return (
@@ -702,37 +740,10 @@ export default function History() {
                           isChecked={isBulkMode ? selectedConversationIds.has(conv.id) : null}
                           onClick={() => isBulkMode ? toggleConversationSelection(conv.id) : handleSelectConversation(conv)}
                           titleEditor={
-                            editingTitleId === conv.id && (
-                              <div className="flex items-center gap-1">
-                                <Input
-                                  ref={titleInputRef}
-                                  type="text"
-                                  value={editingTitleValue}
-                                  onChange={(e) => setEditingTitleValue(e.target.value)}
-                                  onKeyDown={(e) => handleTitleKeyDown(e, conv.id)}
-                                  onBlur={() => handleSaveTitle(conv.id)}
-                                  className="h-6 text-sm px-1 py-0 border-0 bg-background/50 focus-visible:ring-1"
-                                  disabled={updateTitleMutation.isPending}
-                                />
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-6 w-6 rounded-full"
-                                  aria-label="Save title"
-                                  onClick={(e) => handleSaveTitle(conv.id, e)}
-                                  disabled={updateTitleMutation.isPending}
-                                >
-                                  {updateTitleMutation.isPending ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Check className="w-3 h-3 text-green-500" />
-                                  )}
-                                </Button>
-                              </div>
-                            )
+                            editingTitleId === conv.id && editingPlace === "list" && titleEditor(conv.id)
                           }
                           isRegenerating={regeneratingTitleId === conv.id}
-                          onEdit={(e) => handleStartEditTitle(conv, e)}
+                          onEdit={(e) => handleStartEditTitle(conv, e, "list")}
                           onRegenerate={(e) => handleRegenerateTitle(conv.id, e)}
                           onDelete={() => setDeleteId(conv.id)}
                         />
@@ -789,9 +800,13 @@ export default function History() {
                   <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-2">
                     <div className="flex-1 min-w-0 flex items-center gap-2">
                       <div className="flex-1 min-w-0">
-                        <h1 className="font-semibold truncate text-sm sm:text-base">
-                          {selectedConversation.title || 'Untitled Conversation'}
-                        </h1>
+                        {editingTitleId === selectedConversation.id && editingPlace === "header" ? (
+                          titleEditor(selectedConversation.id)
+                        ) : (
+                          <h1 className="font-semibold truncate text-sm sm:text-base">
+                            {selectedConversation.title || 'Untitled Conversation'}
+                          </h1>
+                        )}
                         <p className="text-xs text-muted-foreground">
                           {new Date(selectedConversation.created_at).toLocaleDateString([], {
                             weekday: 'short',
@@ -808,7 +823,7 @@ export default function History() {
                               size="icon"
                               className="h-7 w-7 sm:h-8 sm:w-8 rounded-full"
                               aria-label="Edit title"
-                              onClick={(e) => handleStartEditTitle(selectedConversation, e)}
+                              onClick={(e) => handleStartEditTitle(selectedConversation, e, "header")}
                             >
                               <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                             </Button>

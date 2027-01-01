@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'wouter';
 import { motion } from 'framer-motion';
 import { ArrowRight, Loader2 } from 'lucide-react';
+import { signInRedirect, withRedirect } from '@/lib/signInRedirect';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/ClerkContext';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,7 @@ export default function SignIn() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const redirectTo = getRedirect();
+  const redirectTo = signInRedirect();
   useEffect(() => {
     if (!isLoading && isAuthenticated) setLocation(redirectTo);
   }, [isLoading, isAuthenticated, setLocation, redirectTo]);
@@ -38,14 +39,6 @@ export default function SignIn() {
       return;
     }
     setLocation(redirectTo);
-  }
-
-  function getRedirect(): string {
-    if (typeof window === 'undefined') return '/dashboard';
-    const raw = new URLSearchParams(window.location.search).get('redirect');
-    // Only allow local paths — blocks open-redirect attempts via ?redirect=https://evil.
-    if (raw && raw.startsWith('/') && !raw.startsWith('//')) return raw;
-    return '/dashboard';
   }
 
   return (
@@ -174,7 +167,7 @@ export default function SignIn() {
         <p className="mt-6 text-center text-sm text-muted-foreground">
           New to Plaindr?{' '}
           <Link
-            href="/sign-up"
+            href={withRedirect('/sign-up', redirectTo)}
             className="text-foreground font-medium hover:text-violet-600 dark:hover:text-violet-300 transition-colors"
           >
             Create an account

@@ -9,7 +9,7 @@ import {
   Mail,
   ShieldAlert,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/contexts/ClerkContext";
@@ -33,14 +33,18 @@ export default function InviteAccept() {
   const code = params?.code ?? "";
   const [, setLocation] = useLocation();
   const { theme } = useTheme();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const qc = useQueryClient();
   const utils = trpc.useUtils();
 
-  const peek = trpc.invites.peek.useQuery(
-    { code },
-    { enabled: !!code, retry: false },
-  );
+  // Whether the email matches depends on who asks, so the user is part of the
+  // key: an answer from before the sign-in doesn't count afterwards.
+  const peek = useQuery({
+    queryKey: ["invite", code, user?.id ?? null],
+    queryFn: () => utils.client.invites.peek.query({ code }),
+    enabled: !!code && !authLoading,
+    retry: false,
+  });
 
   const accept = trpc.invites.accept.useMutation({
     onSuccess: async () => {
@@ -119,11 +123,7 @@ export default function InviteAccept() {
           ) : !invite.email_matches ? (
             <InviteError
               title="Email mismatch"
-              body={
-                invite.email
-                  ? `This invite is for ${invite.email}. Sign in with that email to accept.`
-                  : "Email check failed."
-              }
+              body="This invite is for another email address. Sign in with the address it was sent to."
             />
           ) : (
             <InviteConfirm
