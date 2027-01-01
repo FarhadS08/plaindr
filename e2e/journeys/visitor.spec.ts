@@ -69,6 +69,26 @@ test("a confirmation link signs the reader in and leaves a clean address", async
   await expect.poll(() => page.evaluate(() => location.href)).toMatch(/\/$/);
 });
 
+test("an invite survives creating an account", async ({ page }) => {
+  let returnsTo: string | null = null;
+  await page.route(`${SUPABASE_URL}/auth/v1/signup*`, route => {
+    returnsTo = new URL(route.request().url()).searchParams.get("redirect_to");
+    return route.fulfill(json(readerSession().user));
+  });
+  await page.goto("/sign-in?redirect=/invite/abc");
+  await page.getByRole("link", { name: "Create an account" }).click();
+  await page.getByLabel("Email").fill("new@example.test");
+  await page.getByLabel("Password").fill("a-made-up-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  await expect(page.getByRole("status")).toContainText("Check your email");
+  expect(returnsTo).toBe(new URL("/invite/abc", page.url()).href);
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+    "href",
+    "/sign-in?redirect=%2Finvite%2Fabc"
+  );
+});
+
 /** Read down the page: its sections appear once the reader reaches them. */
 async function scrollThrough(page: Page): Promise<void> {
   await page.evaluate(async () => {
