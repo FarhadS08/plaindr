@@ -36,6 +36,7 @@ import {
 import { Link } from "wouter";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { useTheme } from "@/contexts/ThemeContext";
+import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import {
   AlertDialog,
@@ -151,6 +152,7 @@ export default function History() {
     },
     onError: (error) => {
       console.error('Failed to update title:', error);
+      toast.error("The title couldn't be saved.");
     }
   });
 
@@ -169,6 +171,7 @@ export default function History() {
     },
     onError: (error) => {
       console.error('Failed to regenerate title:', error);
+      toast.error("The title couldn't be saved.");
       setRegeneratingTitleId(null);
     }
   });
@@ -280,6 +283,8 @@ export default function History() {
         if (selectedConversation?.id === deleteId) {
           setSelectedConversation(null);
         }
+      } else {
+        toast.error("The conversation couldn't be deleted.");
       }
     } catch (error) {
       console.error('Failed to delete conversation:', error);

@@ -42,6 +42,15 @@ async function setActiveForUser(
   if (error) throw new Error(error.message);
 }
 
+/**
+ * The database changes nothing, without an error, when somebody has left the
+ * organization a conversation belongs to. They can still read it.
+ */
+const NO_LONGER_A_MEMBER = {
+  code: 'FORBIDDEN',
+  message: "You're no longer in the organization this conversation belongs to.",
+} as const;
+
 export const appRouter = router({
   // Auth routes - using Clerk, no server-side session management needed
   auth: router({
@@ -143,13 +152,15 @@ export const appRouter = router({
         title: z.string(),
       }))
       .mutation(async ({ ctx, input }) => {
-        const { error } = await ctx.supabase
+        const { data: renamed, error } = await ctx.supabase
           .from('conversations')
           .update({ title: input.title, updated_at: new Date().toISOString() })
           .eq('id', input.id)
-          .eq('user_id', ctx.user.id);
+          .eq('user_id', ctx.user.id)
+          .select('id');
 
         if (error) throw new Error(error.message);
+        if (!renamed?.length) throw new TRPCError(NO_LONGER_A_MEMBER);
         return { success: true };
       }),
 
@@ -201,13 +212,15 @@ export const appRouter = router({
         }
 
         // Update the conversation with the new title
-        const { error: updateError } = await ctx.supabase
+        const { data: renamed, error: updateError } = await ctx.supabase
           .from('conversations')
           .update({ title: newTitle, updated_at: new Date().toISOString() })
           .eq('id', input.id)
-          .eq('user_id', ctx.user.id);
+          .eq('user_id', ctx.user.id)
+          .select('id');
 
         if (updateError) throw new Error(updateError.message);
+        if (!renamed?.length) throw new TRPCError(NO_LONGER_A_MEMBER);
 
         return { success: true, title: newTitle };
       }),
@@ -264,6 +277,12 @@ export const appRouter = router({
 
         if (error) throw new Error(error.message);
         if (!deleted?.length) {
+          const { data: kept } = await ctx.supabase
+            .from('conversations')
+            .select('id')
+            .eq('id', input.id)
+            .eq('user_id', ctx.user.id);
+          if (kept?.length) throw new TRPCError(NO_LONGER_A_MEMBER);
           throw new TRPCError({
             code: 'NOT_FOUND',
             message: 'Conversation not found',
@@ -401,10 +420,11 @@ export const appRouter = router({
         const patch: Record<string, unknown> = { content: input.content };
         if (input.sources !== undefined) patch.sources = input.sources;
 
-        let { error } = await ctx.supabase
+        let { data: saved, error } = await ctx.supabase
           .from('messages')
           .update(patch)
-          .eq('id', input.id);
+          .eq('id', input.id)
+          .select('id');
 
         // If the `sources` column doesn't exist yet (migration 002 not
         // applied), retry with only the content so the answer still saves.
@@ -418,14 +438,16 @@ export const appRouter = router({
           const retry = await ctx.supabase
             .from('messages')
             .update({ content: input.content })
-            .eq('id', input.id);
-          error = retry.error;
+            .eq('id', input.id)
+            .select('id');
+          ({ data: saved, error } = retry);
         }
 
         if (error) {
           console.error('[messages.update] failed', error);
           throw new Error(error.message);
         }
+        if (!saved?.length) throw new TRPCError(NO_LONGER_A_MEMBER);
 
         await ctx.supabase
           .from('conversations')
@@ -455,11 +477,13 @@ export const appRouter = router({
           .single();
         if (!conv) throw new Error('Conversation not found');
 
-        const { error } = await ctx.supabase
+        const { data: deleted, error } = await ctx.supabase
           .from('messages')
           .delete()
-          .eq('id', input.id);
+          .eq('id', input.id)
+          .select('id');
         if (error) throw new Error(error.message);
+        if (!deleted?.length) throw new TRPCError(NO_LONGER_A_MEMBER);
         return { success: true };
       }),
 
