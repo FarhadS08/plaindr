@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
+import { defaultFilter } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
 import {
   Building2,
@@ -17,7 +18,12 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command";
-import { api, encodeSourceUrlForRoute } from "@/lib/api";
+import {
+  api,
+  encodeSourceUrlForRoute,
+  type Company,
+  type Policy,
+} from "@/lib/api";
 
 /* ─────────────────────────────────────────────────────────────
  * Command palette — the one ⌘K for the whole app.
@@ -30,9 +36,9 @@ import { api, encodeSourceUrlForRoute } from "@/lib/api";
  *   3. Policies — 465 documents, navigate to the diff timeline.
  *   4. Recent diffs — most-recent changes across the corpus.
  *
- * cmdk does its own fuzzy search over the rendered items, so the
- * component doesn't filter — it just renders everything and lets
- * the library handle the matching as the user types.
+ * cmdk does its own fuzzy search, but only over the rendered items.
+ * Companies and policies are too many to render, so `bestMatches`
+ * searches the full lists first, with cmdk's own rules.
  * ───────────────────────────────────────────────────────────── */
 
 export function useCommandPalette() {
@@ -102,6 +108,20 @@ export function CommandPalette({
     return m;
   }, [companies]);
 
+  const shownCompanies = useMemo(
+    () => bestMatches(companies, companySearchText, query, 60),
+    [companies, query]
+  );
+  const policySearchText = useCallback(
+    (p: Policy) =>
+      `${p.title} ${companyNameById.get(p.author_id) ?? "Unknown"} ${p.policy_type}`,
+    [companyNameById]
+  );
+  const shownPolicies = useMemo(
+    () => bestMatches(policies, policySearchText, query, 80),
+    [policies, policySearchText, query]
+  );
+
   // Clear the query when the palette closes so it opens fresh next time.
   useEffect(() => {
     if (!open) setQuery("");
@@ -147,10 +167,10 @@ export function CommandPalette({
           <>
             <CommandSeparator />
             <CommandGroup heading={`Companies · ${companies.length}`}>
-              {companies.slice(0, 60).map(c => (
+              {shownCompanies.map(c => (
                 <CommandItem
                   key={c.id}
-                  value={`${c.name} ${c.category ?? ""} ${c.slug}`}
+                  value={companySearchText(c)}
                   onSelect={() =>
                     go(
                       `/dashboard/policies?company=${encodeSourceUrlForRoute(c.slug)}`,
@@ -175,12 +195,12 @@ export function CommandPalette({
           <>
             <CommandSeparator />
             <CommandGroup heading={`Policies · ${policies.length}`}>
-              {policies.slice(0, 80).map(p => {
+              {shownPolicies.map(p => {
                 const company = companyNameById.get(p.author_id) ?? "Unknown";
                 return (
                   <CommandItem
                     key={p.id}
-                    value={`${p.title} ${company} ${p.policy_type}`}
+                    value={policySearchText(p)}
                     onSelect={() =>
                       go(
                         `/dashboard/policies/${encodeSourceUrlForRoute(p.source_url)}`,
@@ -234,6 +254,26 @@ export function CommandPalette({
       </CommandList>
     </CommandDialog>
   );
+}
+
+function companySearchText(c: Company): string {
+  return `${c.name} ${c.category ?? ""} ${c.slug}`;
+}
+
+/** The items that fit the query best, or the first ones without a query. */
+function bestMatches<Item>(
+  items: Item[],
+  textOf: (item: Item) => string,
+  query: string,
+  limit: number
+): Item[] {
+  if (!query.trim()) return items.slice(0, limit);
+  return items
+    .map(item => ({ item, score: defaultFilter(textOf(item), query) }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ item }) => item);
 }
 
 function truncate(s: string, n: number): string {
