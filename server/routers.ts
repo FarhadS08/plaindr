@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { canManageMember } from "@shared/orgRoles";
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { generateConversationTitle, hasEnoughContextForTitle } from "./titleGeneration";
 import { callBackend, timeoutSignal } from "./_core/backend";
@@ -253,13 +254,20 @@ export const appRouter = router({
           .eq('conversation_id', input.id);
 
         // Delete conversation
-        const { error } = await ctx.supabase
+        const { data: deleted, error } = await ctx.supabase
           .from('conversations')
           .delete()
           .eq('id', input.id)
-          .eq('user_id', ctx.user.id);
+          .eq('user_id', ctx.user.id)
+          .select('id');
 
         if (error) throw new Error(error.message);
+        if (!deleted?.length) {
+          throw new TRPCError({
+            code: 'NOT_FOUND',
+            message: 'Conversation not found',
+          });
+        }
         return { success: true };
       }),
 
@@ -1564,7 +1572,7 @@ export const appRouter = router({
         const orgId = input?.organization_id ?? null;
         let query = ctx.supabase
           .from('watchlist_entries')
-          .select('company_id, added_at, organization_id')
+          .select('id, user_id, company_id, added_at, organization_id')
           .order('added_at', { ascending: false });
 
         if (orgId) {
@@ -1642,8 +1650,14 @@ export const appRouter = router({
           ? query.eq('organization_id', orgId)
           : query.is('organization_id', null);
 
-        const { error } = await query;
+        const { data: removed, error } = await query.select('id');
         if (error) throw new Error(error.message);
+        if (!removed?.length) {
+          throw new TRPCError({
+            code: 'NOT_FOUND',
+            message: 'This company is no longer on your watchlist.',
+          });
+        }
         return { success: true };
       }),
   }),

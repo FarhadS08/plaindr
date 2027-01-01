@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { AnimatePresence } from "framer-motion";
+import { TRPCClientError } from "@trpc/client";
 import { toast } from "sonner";
 import { useActiveOrgId } from "@/_core/hooks/useActiveOrg";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -53,7 +54,7 @@ const SOURCES_FIT = "(min-width: 80rem)";
  * voice agent gives a short answer aloud.
  *
  * An organization shares its conversations for reading. Only the person who
- * started one can ask in it.
+ * started one can ask in it or delete it.
  */
 export function ChatWorkspace() {
   const utils = trpc.useUtils();
@@ -157,7 +158,9 @@ export function ChatWorkspace() {
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
     try {
       if (id === activeId) answers.reset();
-      await deleteConversation.mutateAsync({ id });
+      await deleteConversation.mutateAsync({ id }).catch(error => {
+        if (!isNotFound(error)) throw error; // else it was gone already
+      });
       answers.dropWaiting(id);
       if (id === activeId) openConversation(null);
       await utils.conversations.list.invalidate();
@@ -254,6 +257,7 @@ export function ChatWorkspace() {
 
   const historyProps = {
     conversations,
+    userId,
     isLoading: isLoadingConversations,
     activeId,
     onNew: newChat,
@@ -378,4 +382,8 @@ export function ChatWorkspace() {
       </SidePanel>
     </div>
   );
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof TRPCClientError && error.data?.code === "NOT_FOUND";
 }
