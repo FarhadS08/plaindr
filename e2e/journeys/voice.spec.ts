@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/test";
+import { colleagues, joinTeam, own } from "./team";
 
 const AGENT_URL = "wss://voice.plaindr.test/agent";
 
@@ -124,4 +125,18 @@ test.describe("a voice session ends when the chat switches to text", () => {
     await page.getByRole("tab", { name: "Voice" }).click();
     await expect(page.getByText("Press to start voice session")).toBeVisible();
   });
+});
+
+test("a voice session ends in a conversation that can only be read", async ({
+  page,
+}) => {
+  await joinTeam(page, [colleagues, own]);
+  const { allowMicrophone } = await fakeVoice(page);
+  allowMicrophone();
+  await page.goto("/dashboard/chat");
+  await startTalking(page);
+  await expect(page.getByText("Press to end session")).toBeVisible();
+
+  await page.getByRole("button", { name: colleagues.title }).click();
+  await expect.poll(() => microphone(page)).toEqual({ opened: true, open: 0 });
 });
