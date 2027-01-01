@@ -24,6 +24,8 @@ export interface UseVoiceAgentReturn {
   error: string | null;
   /** Start talking, hang up, or give up on connecting. */
   toggleSession: () => void;
+  /** Hang up, or give up on connecting. Does nothing without a session. */
+  stopSession: () => void;
 }
 
 export function useVoiceAgent({
@@ -93,5 +95,12 @@ export function useVoiceAgent({
   // A session's answers are scoped to the org it started in.
   useEffect(() => stopSession, [organizationId, stopSession]);
 
-  return { status, isSessionActive, lastHeard, error, toggleSession };
+  return {
+    status,
+    isSessionActive,
+    lastHeard,
+    error,
+    toggleSession,
+    stopSession,
+  };
 }

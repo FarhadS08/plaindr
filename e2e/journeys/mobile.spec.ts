@@ -88,3 +88,44 @@ test("the buttons of a saved conversation can be seen on a phone", async ({
   await expect(actions).toHaveCSS("opacity", "1");
   await expect(actions).toHaveCSS("pointer-events", "auto");
 });
+
+test("the title of the open conversation can be edited on a phone", async ({
+  page,
+}) => {
+  const now = new Date().toISOString();
+  const conversation = {
+    id: "00000006-0000-4000-8000-000000000001",
+    title: "Retention",
+    created_at: now,
+    updated_at: now,
+  };
+  await page.route(`${SUPABASE_URL}/rest/v1/conversations?*`, route => {
+    const { searchParams } = new URL(route.request().url());
+    const isOne = searchParams.has("id");
+    return route.fulfill({ json: isOne ? conversation : [conversation] });
+  });
+  await page.route(`${SUPABASE_URL}/rest/v1/messages?*`, route =>
+    route.fulfill({ json: [] })
+  );
+  await page.route("**/api/trpc/tags.*", route => {
+    const calls = route.request().url().split("?")[0].split(",");
+    return route.fulfill({
+      json: calls.map(() => ({ result: { data: { json: [] } } })),
+    });
+  });
+  await page.route("**/api/trpc/conversations.updateTitle*", route =>
+    route.fulfill({ json: [{ result: { data: { json: { success: true } } } }] })
+  );
+  await page.goto("/history");
+  await page.getByRole("button", { name: "Open conversations" }).tap();
+  await page.getByRole("button", { name: /^Retention/ }).tap();
+
+  const header = page.locator("main header");
+  await header.getByRole("button", { name: "Edit title" }).tap();
+  const field = header.getByRole("textbox", { name: "Title" });
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport();
+  await field.fill("Deletion");
+  await field.press("Enter");
+  await expect(header.getByRole("heading", { name: "Deletion" })).toBeVisible();
+});
