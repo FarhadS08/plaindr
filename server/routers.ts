@@ -1511,11 +1511,12 @@ export const appRouter = router({
     // need a public read policy on org_invites.
     peek: publicProcedure
       .input(z.object({ code: z.string().min(1) }))
-      .query(async ({ input }) => {
-        // peek_invite is safe for anon; we use anonSupabase so this
-        // works even before the user has signed in.
-        const { anonSupabase } = await import('./_core/supabase');
-        const { data, error } = await anonSupabase.rpc('peek_invite', {
+      .query(async ({ ctx, input }) => {
+        // peek_invite is safe for anon, so this works even before the
+        // user has signed in. Afterwards it also checks their email.
+        const { anonSupabase, supabaseAsUser } = await import('./_core/supabase');
+        const sb = ctx.user ? supabaseAsUser(ctx.user.accessToken) : anonSupabase;
+        const { data, error } = await sb.rpc('peek_invite', {
           p_code: input.code,
         });
         if (error) throw new Error(error.message);
