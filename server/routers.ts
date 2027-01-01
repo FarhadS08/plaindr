@@ -6,6 +6,7 @@ import { z } from "zod";
 import { generateConversationTitle, hasEnoughContextForTitle } from "./titleGeneration";
 import { callBackend, timeoutSignal } from "./_core/backend";
 import { limitedList } from "./_core/limitedList";
+import { createInvite } from "./createInvite";
 import { messagesRouter, NO_LONGER_A_MEMBER } from "./messagesRouter";
 import { watchlistRouter } from "./watchlistRouter";
 
@@ -1325,21 +1326,12 @@ export const appRouter = router({
         role: z.enum(['admin', 'member']).default('member'),
       }))
       .mutation(async ({ ctx, input }) => {
-        // URL-safe code: compact and hard to guess.
-        const code = crypto.randomUUID().replace(/-/g, '');
-        const { data, error } = await ctx.supabase
-          .from('org_invites')
-          .insert({
-            organization_id: input.organization_id,
-            code,
-            email: input.email ?? null,
-            role: input.role,
-            invited_by: ctx.user.id,
-          })
-          .select('id, code, email, role, expires_at')
-          .single();
-        if (error) throw new Error(error.message);
-        return data;
+        return createInvite(ctx.supabase, {
+          organization_id: input.organization_id,
+          email: input.email ?? null,
+          role: input.role,
+          invited_by: ctx.user.id,
+        });
       }),
 
     // Admin revokes. Simple hard delete — preserves audit cleanliness
