@@ -2,6 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'wouter';
 import { motion } from 'framer-motion';
 import { ArrowRight, Check, Loader2 } from 'lucide-react';
+import {
+  DEFAULT_PAGE,
+  signInRedirect,
+  withRedirect,
+} from '@/lib/signInRedirect';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/ClerkContext';
 import { Button } from '@/components/ui/button';
@@ -21,17 +26,10 @@ export default function SignUp() {
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const redirectTo = getRedirect();
+  const redirectTo = signInRedirect();
   useEffect(() => {
     if (!isLoading && isAuthenticated) setLocation(redirectTo);
   }, [isLoading, isAuthenticated, setLocation, redirectTo]);
-
-  function getRedirect(): string {
-    if (typeof window === 'undefined') return '/dashboard';
-    const raw = new URLSearchParams(window.location.search).get('redirect');
-    if (raw && raw.startsWith('/') && !raw.startsWith('//')) return raw;
-    return '/dashboard';
-  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -43,6 +41,11 @@ export default function SignUp() {
       password,
       options: {
         data: { full_name: fullName || undefined },
+        // Where the link in the confirmation email leads.
+        emailRedirectTo:
+          redirectTo === DEFAULT_PAGE
+            ? undefined
+            : window.location.origin + redirectTo,
       },
     });
     setSubmitting(false);
@@ -233,7 +236,7 @@ export default function SignUp() {
         <p className="mt-6 text-center text-sm text-muted-foreground">
           Already on Plaindr?{' '}
           <Link
-            href="/sign-in"
+            href={withRedirect('/sign-in', redirectTo)}
             className="text-foreground font-medium hover:text-violet-600 dark:hover:text-violet-300 transition-colors"
           >
             Sign in

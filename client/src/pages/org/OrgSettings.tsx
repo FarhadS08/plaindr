@@ -171,7 +171,9 @@ function DangerZoneCard({
             <div>
               <div className="text-sm font-medium">Delete organization</div>
               <p className="text-[12px] text-muted-foreground">
-                Removes the org and every member. This cannot be undone. Type{" "}
+                Removes the org and every member, and deletes all shared
+                conversations, the shared watchlist and the submitted policies.
+                This cannot be undone. Type{" "}
                 <span className="font-mono">{name}</span> below to confirm.
               </p>
             </div>

@@ -5,11 +5,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ConversationItem } from "./ConversationItem";
 
-type Conversation = { id: string; title: string; updated_at: string };
+type Conversation = {
+  id: string;
+  user_id: string;
+  title: string;
+  updated_at: string;
+};
 
 /** Earlier conversations, and the button for a new one. */
 export function ConversationRail({
   conversations,
+  userId,
   isLoading,
   activeId,
   onNew,
@@ -18,6 +24,8 @@ export function ConversationRail({
   className,
 }: {
   conversations: Conversation[] | undefined;
+  /** Who is signed in: only their own conversations can be deleted. */
+  userId: string | undefined;
   isLoading: boolean;
   activeId: string | null;
   onNew: () => void;
@@ -72,7 +80,11 @@ export function ConversationRail({
               updatedAt={conversation.updated_at}
               active={conversation.id === activeId}
               onClick={() => onSelect(conversation.id)}
-              onDelete={() => onDelete(conversation)}
+              onDelete={
+                conversation.user_id === userId
+                  ? () => onDelete(conversation)
+                  : undefined
+              }
             />
           ))}
         </div>

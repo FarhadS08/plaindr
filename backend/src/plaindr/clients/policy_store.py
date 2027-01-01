@@ -19,6 +19,7 @@ import frontmatter
 import yaml
 from rapidfuzz import fuzz, process
 
+from plaindr.clients.policy_ranking import rank_policies
 from plaindr.clients.storage import SupabaseStorageClient, is_not_found
 from plaindr.config import Settings
 from plaindr.models.company import CompanyDocument
@@ -28,27 +29,10 @@ from plaindr.pipelines.feature.refiner import tidy_markdown
 
 logger = logging.getLogger(__name__)
 
-# Maps policy_type values to keywords found in user questions.
-POLICY_TYPE_KEYWORDS: dict[str, list[str]] = {
-    "privacy": ["privacy", "data", "gdpr", "ccpa", "personal", "data protection"],
-    "tos": ["terms", "tos", "service", "agreement", "conditions"],
-    "security": ["security", "vulnerability", "breach", "encryption"],
-    "acceptable_use": ["acceptable", "use policy", "prohibited", "restrictions"],
-}
-
 _FUZZY_SCORE_CUTOFF = 80
 # For names inside a question: high enough that "clause" is not "Claude".
 _TYPO_SCORE_CUTOFF = 85
 _PUNCTUATION = "\"'“”‘’.,;:!?()[]"
-
-# Canonical types come first when ordering a company's bucket — these
-# are the documents users actually compare. Anything else sorts after.
-_TYPE_PRIORITY: dict[str, int] = {
-    "privacy": 0,
-    "tos": 1,
-    "security": 2,
-    "acceptable_use": 3,
-}
 
 
 def _normalize_for_match(url: str) -> str:
@@ -74,15 +58,6 @@ def _normalize_for_match(url: str) -> str:
     if parsed.query:
         base = f"{base}?{parsed.query}"
     return base
-
-
-def _policy_sort_key(p: PolicyDocument) -> tuple[int, int, str]:
-    """Sort key: canonical type first, newest version next, stable URL."""
-    return (
-        _TYPE_PRIORITY.get(p.policy_type, 99),
-        -p.version,
-        str(p.source_url),
-    )
 
 
 def _round_robin(buckets: list[list[PolicyDocument]]) -> list[PolicyDocument]:
@@ -122,6 +97,10 @@ _EVERYDAY_NAMES: frozenset[str] = frozenset({
     "beautiful", "box", "character", "consensus", "copy", "get", "imagine",
     "remove", "together", "workspace", "you",
 })
+# A product of another company has this name: "Claude Opus" isn't OpusClip.
+_SHARED_NAMES: dict[str, re.Pattern[str]] = {
+    "opus": re.compile(r"\bclaude [\d. ]*opus\b"),
+}
 # These also follow "and" in ordinary sentences: "open Claude and copy my text".
 _EVERYDAY_VERBS: frozenset[str] = frozenset({"copy", "get", "imagine", "remove", "you"})
 
@@ -410,27 +389,24 @@ class PolicyStore:
         For multi-company queries ("compare X and Y") the result is
         round-robin interleaved so that the retriever's ``[:N]`` cap
         always spans every detected company. Before the interleave,
-        each company's bucket is sorted with canonical policy types
-        (privacy, tos, security, acceptable_use) first so the most
-        comparison-worthy documents land in the top slots.
+        each company's policies are ranked by the question, because that
+        cap drops the rest. Only an explicit ``policy_type_filter``
+        leaves out the other types.
         """
         companies = self._resolve_companies(question, company_filter)
         if not companies:
             return []
 
-        detected_type = (
-            policy_type_filter or self._detect_policy_type(question)
-        )
         buckets: list[list[PolicyDocument]] = []
         for company in companies:
             owned = self.get_policies_by_company(company.id)
-            if detected_type:
-                typed = [p for p in owned if p.policy_type == detected_type]
+            if policy_type_filter:
+                typed = [p for p in owned if p.policy_type == policy_type_filter]
                 # Fall back to the company's full bucket rather than drop
                 # them entirely — a type-less entry is better than a
                 # missing side in a comparison.
                 owned = typed or owned
-            buckets.append(sorted(owned, key=_policy_sort_key))
+            buckets.append(rank_policies(question, owned, company.name))
 
         return _round_robin(buckets)
 
@@ -656,8 +632,13 @@ class PolicyStore:
         # Companies whose everyday name could be in the question.
         everyday: dict[UUID, str] = {}
 
-        # Layer 1: exact word-boundary match on canonical name or alias
-        for alias, cid in self._company_aliases.items():
+        # Layer 1: exact word-boundary match on canonical name or alias.
+        # Longest first, and what was matched is cut out, so that the
+        # "Copilot" in "GitHub Copilot" isn't Microsoft's as well.
+        q_rest = re.sub(r"['’]s\b", "", q_lower)
+        for alias, cid in sorted(
+            self._company_aliases.items(), key=lambda item: -len(item[0])
+        ):
             company = self._companies_by_id.get(cid)
             if company is None:
                 continue
@@ -665,7 +646,9 @@ class PolicyStore:
                 matches = self._written_as_name(question, alias)
                 everyday[cid] = alias
             else:
-                matches = self._word_boundary_match(q_lower, alias)
+                matches = self._word_boundary_match(q_rest, alias)
+                if matches:
+                    q_rest = self._cut_out(q_rest, alias)
             if matches:
                 found[cid] = company
                 names.append(alias)
@@ -695,9 +678,23 @@ class PolicyStore:
                     or self._written_as_name(question, label)
                 )
                 everyday[company.id] = label
+            elif label in _SHARED_NAMES:
+                # "opus.pro", or "Opus Clip" for OpusClip
+                spaced = company.name.lower().replace(label, f"{label} ", 1)
+                matches = self._word_boundary_match(
+                    q_lower, host
+                ) or self._word_boundary_match(q_lower, spaced)
+                if not _SHARED_NAMES[label].search(q_lower):
+                    everyday[company.id] = label
             else:
-                matches = len(label) >= 3 and self._word_boundary_match(
-                    q_lower, label
+                # Cut out with a longer name ("github copilot"), it counts only
+                # next to the rest of its own: "Microsoft and GitHub Copilot".
+                rest = company.name.lower().replace(label, "").strip()
+                matches = len(label) >= 3 and (
+                    label in names
+                    or self._word_boundary_match(q_rest, label)
+                    or self._word_boundary_match(q_lower, label)
+                    and self._word_boundary_match(q_rest, rest)
                 )
             if matches:
                 found[company.id] = company
@@ -733,6 +730,11 @@ class PolicyStore:
                 return True
             idx = haystack_lower.find(needle, idx + 1)
         return False
+
+    @staticmethod
+    def _cut_out(text: str, name: str) -> str:
+        """Remove a name, without joining the words around it to a new one."""
+        return re.sub(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", "\n", text)
 
     @staticmethod
     def _written_as_name(question: str, word: str) -> bool:
@@ -852,19 +854,6 @@ class PolicyStore:
                     best_score = match[1]
                     best = candidates[match[2]][1]
         return best
-
-    def _detect_policy_type(self, question: str) -> str | None:
-        """Detect a policy type from keywords in the question."""
-        q_lower = question.lower()
-        for ptype, keywords in POLICY_TYPE_KEYWORDS.items():
-            for kw in keywords:
-                # "tos" is also inside "photos". The others may match part
-                # of a word, as in "services" and "agreements".
-                if kw == "tos" and not self._word_boundary_match(q_lower, kw):
-                    continue
-                if kw in q_lower:
-                    return ptype
-        return None
 
     # ── Private: Date Parsing ────────────────────────────────
 

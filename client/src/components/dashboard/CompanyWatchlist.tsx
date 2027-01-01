@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { api, type Company, type DiffDocument } from "@/lib/api";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/contexts/ClerkContext";
 import { useActiveOrgId } from "@/_core/hooks/useActiveOrg";
 import {
   Popover,
@@ -33,6 +34,7 @@ import { cn } from "@/lib/utils";
 
 export function CompanyWatchlist({ diffs }: { diffs: DiffDocument[] }) {
   const utils = trpc.useUtils();
+  const { user } = useAuth();
   // Scope the watchlist to the current context: personal when no org
   // is active, shared-to-org when there is. Reads + writes both carry
   // the same organization_id so what you see matches what you'd add.
@@ -49,11 +51,11 @@ export function CompanyWatchlist({ diffs }: { diffs: DiffDocument[] }) {
     onError: err => setMutationError(err.message),
   });
   const remove = trpc.watchlist.remove.useMutation({
-    onSuccess: () => {
-      setMutationError(null);
-      return utils.watchlist.list.invalidate();
-    },
-    onError: err => setMutationError(err.message),
+    onSuccess: () => setMutationError(null),
+    // An entry that is gone already is what the user wanted.
+    onError: err =>
+      setMutationError(err.data?.code === "NOT_FOUND" ? null : err.message),
+    onSettled: () => utils.watchlist.list.invalidate(),
   });
   const { data: companies = [] } = useQuery({
     queryKey: ["watchlist-companies"],
@@ -89,14 +91,14 @@ export function CompanyWatchlist({ diffs }: { diffs: DiffDocument[] }) {
         const company = companyById.get(w.company_id);
         if (!company) return null;
         return {
+          id: w.id,
+          isOwn: w.user_id === user?.id,
           company,
           latest: latestDiffByCompany.get(w.company_id) ?? null,
         };
       })
-      .filter((x): x is { company: Company; latest: DiffDocument | null } =>
-        Boolean(x),
-      );
-  }, [watchlistQuery.data, companyById, latestDiffByCompany]);
+      .filter(x => x !== null);
+  }, [watchlistQuery.data, companyById, latestDiffByCompany, user?.id]);
 
   return (
     <section>
@@ -142,12 +144,16 @@ export function CompanyWatchlist({ diffs }: { diffs: DiffDocument[] }) {
         />
       ) : (
         <div className="rounded-lg border border-border bg-card divide-y divide-border overflow-hidden">
-          {watched.map(({ company, latest }) => (
+          {watched.map(({ id, isOwn, company, latest }) => (
             <WatchlistRow
-              key={company.id}
+              key={id}
               company={company}
               latest={latest}
-              onRemove={() => remove.mutate({ company_id: company.id, organization_id: organizationId })}
+              onRemove={
+                isOwn
+                  ? () => remove.mutate({ company_id: company.id, organization_id: organizationId })
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -209,7 +215,8 @@ function WatchlistRow({
 }: {
   company: Company;
   latest: DiffDocument | null;
-  onRemove: () => void;
+  /** Missing for an entry that a colleague added. */
+  onRemove?: () => void;
 }) {
   const [, setLocation] = useLocation();
   const tone = riskTone(riskOf(latest));
@@ -262,17 +269,19 @@ function WatchlistRow({
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
       )}
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-label={`Remove ${company.name} from watchlist`}
-        className={cn(
-          "shrink-0 h-7 w-7 rounded-md grid place-items-center text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10",
-          revealOnHover,
-        )}
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${company.name} from watchlist`}
+          className={cn(
+            "shrink-0 h-7 w-7 rounded-md grid place-items-center text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10",
+            revealOnHover,
+          )}
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 }
