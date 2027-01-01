@@ -1,5 +1,8 @@
 """Tests for PlaywrightClient — HTML-to-Markdown conversion and shared utilities."""
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 from plaindr.clients._shared import (
@@ -8,7 +11,7 @@ from plaindr.clients._shared import (
     find_next_page_url_html,
     is_policy_iframe,
 )
-from plaindr.clients.playwright import _html_to_markdown
+from plaindr.clients.playwright import PlaywrightClient, _html_to_markdown
 
 
 class TestHtmlToMarkdown:
@@ -180,3 +183,45 @@ class TestSharedIframeExtraction:
         )
         assert len(result) == 1
         assert result[0] == "https://example.com/legal/dpa-embed"
+
+
+class TestBrowserDied:
+    """A dead browser used to send every later page to the paid service."""
+
+    def _client(self, *launched: object) -> tuple[PlaywrightClient, MagicMock]:
+        settings = SimpleNamespace(
+            playwright_headless=True, playwright_screenshot_dir="unused",
+            playwright_timeout_ms=1, playwright_navigation_timeout_ms=1,
+        )
+        with patch("plaindr.clients.playwright.sync_playwright") as start:
+            launch = start.return_value.start.return_value.chromium.launch
+            launch.side_effect = launched
+            return PlaywrightClient(settings).__enter__(), launch
+
+    @staticmethod
+    def _browser(alive: bool, error: Exception | None = None) -> MagicMock:
+        browser = MagicMock()
+        browser.is_connected.return_value = alive
+        browser.new_context.side_effect = error
+        return browser
+
+    def test_it_is_started_again(self) -> None:
+        dead = self._browser(False, RuntimeError("browser has been closed"))
+        fresh = self._browser(True)
+        client, launch = self._client(dead, fresh)
+        assert client._new_page() is fresh.new_context.return_value.new_page()
+        client._new_page()
+        assert launch.call_count == 2
+
+    def test_an_error_of_a_living_browser_is_passed_on(self) -> None:
+        client, launch = self._client(self._browser(True, RuntimeError("bad option")))
+        with pytest.raises(RuntimeError, match="bad option"):
+            client._new_page()
+        assert launch.call_count == 1
+
+    def test_a_failed_start_is_not_repeated_for_the_same_page(self) -> None:
+        dead = self._browser(False, RuntimeError("browser has been closed"))
+        client, launch = self._client(dead, OSError("no memory"))
+        with pytest.raises(OSError, match="no memory"):
+            client._new_page()
+        assert launch.call_count == 2

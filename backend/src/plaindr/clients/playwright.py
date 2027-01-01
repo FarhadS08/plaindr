@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from markdownify import MarkdownConverter
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import BrowserContext, Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from plaindr.clients._shared import (
@@ -140,7 +140,23 @@ class PlaywrightClient:
                 "PlaywrightClient must be used as a context manager "
                 "(with PlaywrightClient(settings) as pw: ...)"
             )
-        context = self._browser.new_context(
+        try:
+            context = self._new_context()
+        except Exception:
+            if self._browser.is_connected():
+                raise
+            # It crashed or ran out of memory. Without a new one, every page
+            # from here on would fail or go to the paid service.
+            logger.warning("The browser died, starting it again")
+            self._browser = self._pw.chromium.launch(headless=self._headless)
+            context = self._new_context()
+        page = context.new_page()
+        page.set_default_timeout(self._timeout)
+        page.set_default_navigation_timeout(self._nav_timeout)
+        return page
+
+    def _new_context(self) -> BrowserContext:
+        return self._browser.new_context(
             viewport={"width": 1280, "height": 800},
             user_agent=(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -148,10 +164,6 @@ class PlaywrightClient:
                 "Chrome/120.0.0.0 Safari/537.36"
             ),
         )
-        page = context.new_page()
-        page.set_default_timeout(self._timeout)
-        page.set_default_navigation_timeout(self._nav_timeout)
-        return page
 
     def _take_screenshot(self, page: Page, url: str) -> Path | None:
         """Capture full-page screenshot for compliance audit trail."""

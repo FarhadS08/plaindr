@@ -18,12 +18,14 @@ is optional — only available when an AgentProtocol is provided.
 
 import logging
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 
 from plaindr.clients.protocol import (
     AgentProtocol,
     AgentTimeoutError,
+    NoAnswerError,
     OutOfCreditsError,
     ScraperProtocol,
 )
@@ -342,6 +344,9 @@ def _scrape_basic_with_retry(
             )
         except OutOfCreditsError:
             raise  # asking again gets the same answer
+        except NoAnswerError as e:
+            logger.warning("Basic scrape of %s not repeated: %s", task.policy_url, e)
+            return ""
         except Exception as e:
             last_error = e
             logger.warning(
@@ -368,9 +373,12 @@ def scrape_batch(
     client: ScraperProtocol,
     tasks: list[ScrapingTask],
     agent: AgentProtocol | None = None,
-) -> list[ScrapeResult]:
-    """Scrape a list of tasks one by one, until the credits run out."""
-    results: list[ScrapeResult] = []
+) -> Iterator[ScrapeResult]:
+    """Scrape a list of tasks one by one, until the credits run out.
+
+    Each result is handed over before the next page is read, so that a run
+    which is stopped halfway keeps what it has read.
+    """
     for i, task in enumerate(tasks, 1):
         logger.info(
             "[%d/%d] Scraping %s",
@@ -379,11 +387,10 @@ def scrape_batch(
             task.policy_url,
         )
         result = scrape_task(client, task, agent=agent)
-        results.append(result)
+        yield result
         if result.error_type is ScrapeErrorType.OUT_OF_CREDITS:
             logger.error("Out of credits, %d URLs not scraped", len(tasks) - i)
-            break
-    return results
+            return
 
 
 # ── Private helpers ──────────────────────────────────
@@ -478,6 +485,9 @@ def _scrape_single_iframe(
                 )
                 return text.strip()
             return None  # Empty response is not retryable
+        except NoAnswerError as e:
+            logger.warning("Iframe scrape of %s not repeated: %s", iframe_url, e)
+            return None
         except Exception as e:
             logger.warning(
                 "Iframe scrape attempt %d/%d failed for %s: %s",

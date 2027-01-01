@@ -190,6 +190,22 @@ class TestMostPagesUnread:
         result = PipelineResult(tasks_total=463, scrape_success=3, scrape_failed=460)
         assert "460 of 463 pages could not be read" in (result.failure_reason() or "")
 
+    def test_rejected_pages_count_as_unread(self) -> None:
+        """A bot check or login page on every site used to end in a green run."""
+        result = PipelineResult(
+            tasks_total=463, scrape_success=463, content_rejected=463
+        )
+        assert "463 of 463 pages gave no usable text" in (result.failure_reason() or "")
+
+    def test_the_problems_are_added_up(self) -> None:
+        result = PipelineResult(
+            tasks_total=100, scrape_success=80,
+            scrape_failed=20, content_rejected=20, wrong_page=11,
+        )
+        assert "51 of 100 pages" in (result.failure_reason() or "")
+        result.wrong_page = 10
+        assert result.failure_reason() is None
+
 
 class TestSummary:
     def test_it_counts_problems_instead_of_listing_them(self) -> None:

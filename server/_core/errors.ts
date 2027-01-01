@@ -23,6 +23,14 @@ export function logTrpcError({
   }
 }
 
+function statusOf(error: { code?: unknown; status?: number }): number {
+  // Node couldn't read the request, mostly because the caller ended it halfway.
+  if (String(error.code).startsWith("HPE_")) return 400;
+  // A file that a caller asks for in vain never gets here, only one of ours.
+  if (error.code === "ENOENT") return 500;
+  return error.status ?? 500;
+}
+
 /**
  * Express error handler. Without it, Express logs a full stack trace whenever
  * a browser is closed in the middle of a request or a bot sends broken JSON.
@@ -31,9 +39,9 @@ export const handleRequestError: ErrorRequestHandler = (
   error,
   req,
   res,
-  next,
+  _next, // Express recognises an error handler by its four parameters
 ) => {
-  const status: number = error.status ?? 500;
+  const status = statusOf(error);
   if (status >= 500) {
     console.error(`[http] ${req.method} ${req.path} failed:`, error);
   } else {
@@ -43,7 +51,9 @@ export const handleRequestError: ErrorRequestHandler = (
   }
 
   if (res.headersSent) {
-    next(error);
+    // Too late for another answer. Cut this one, so that it doesn't pass for
+    // a complete one. Express would do the same, but log a stack trace too.
+    req.socket.destroy();
     return;
   }
   res

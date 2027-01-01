@@ -11,39 +11,27 @@ from __future__ import annotations
 
 import csv
 import logging
-import re
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
-
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from plaindr.clients.firecrawl import FirecrawlClient
+from plaindr.clients.policy_store import PolicyStore
 from plaindr.clients.storage import SupabaseStorageClient
 from plaindr.config import Settings
 from plaindr.pipelines.feature.content_validator import validate_content
+from plaindr.pipelines.feature.csv_loader import ScrapingTask
 from plaindr.pipelines.feature.date_extractor import extract_effective_date
-from plaindr.pipelines.feature.refiner import clean_markdown
-from plaindr.utils.hashing import md5_hash
+from plaindr.pipelines.feature.policy_writer import save_policy
+from plaindr.pipelines.feature.refiner import build_policy_document, clean_markdown
+from plaindr.pipelines.feature.run_result import PipelineResult
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
 )
 logger = logging.getLogger(__name__)
-
-
-def _slugify(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-
-
-def _policy_filename(source_url: str, policy_type: str) -> str:
-    from urllib.parse import urlparse
-
-    path = urlparse(source_url).path.strip("/").split("/")[-1] or policy_type
-    slug = _slugify(path)
-    return f"{slug}.md" if slug else f"{policy_type}.md"
 
 
 def _infer_policy_type(url: str, csv_column: str) -> str:
@@ -118,70 +106,16 @@ def get_missing_urls(
     return missing
 
 
-def scrape_with_firecrawl_direct(url: str, api_key: str) -> str:
+def scrape_with_firecrawl_direct(url: str, firecrawl: FirecrawlClient) -> str:
     """Scrape a URL using Firecrawl's direct endpoint.
 
     This has better anti-bot bypass than Playwright.
     """
-    from firecrawl import FirecrawlApp
-
-    app = FirecrawlApp(api_key=api_key)
     try:
-        result = app.scrape(
-            url,
-            formats=["markdown"],
-            only_main_content=True,
-        )
-        markdown = result.markdown or ""
-        if markdown:
-            return markdown
+        return firecrawl.scrape(url)
     except Exception as e:
         logger.warning("Firecrawl scrape failed for %s: %s", url, e)
     return ""
-
-
-def build_and_upload(
-    url: str,
-    content: str,
-    company: str,
-    policy_type: str,
-    storage: SupabaseStorageClient,
-    settings: Settings,
-) -> bool:
-    """Build markdown file and upload to Supabase."""
-    content_hash = md5_hash(content)
-    company_slug = _slugify(company)
-    filename = _policy_filename(url, policy_type)
-
-    effective_date = extract_effective_date(content)
-
-    frontmatter = {
-        "source_url": url,
-        "company": company,
-        "company_id": "",
-        "policy_type": policy_type,
-        "title": f"{company} {policy_type.replace('_', ' ').title()} Policy",
-        "effective_date": (
-            str(effective_date) if effective_date else None
-        ),
-        "scraped_at": datetime.now(UTC).isoformat(),
-        "content_hash": content_hash,
-        "version": 1,
-        "summary": None,
-    }
-
-    header = yaml.dump(
-        frontmatter, default_flow_style=False, allow_unicode=True
-    )
-    md_content = f"---\n{header}---\n\n{content}"
-
-    try:
-        storage.upload_policy(company_slug, filename, md_content)
-        logger.info("Uploaded %s/%s", company_slug, filename)
-        return True
-    except Exception as e:
-        logger.warning("Failed to upload %s/%s: %s", company_slug, filename, e)
-        return False
 
 
 def main() -> None:
@@ -208,14 +142,6 @@ def main() -> None:
          "category": "", "main_url": ""},
     ]
 
-    # Delete the 3 bad files first
-    bad_paths = ["n8n/privacy.md", "resemble/privacy.md", "jasper/privacy.md"]
-    try:
-        storage.delete(settings.policies_bucket, bad_paths)
-        logger.info("Deleted 3 bad privacy files")
-    except Exception:
-        pass
-
     # Get missing URLs from CSV
     missing = get_missing_urls(csv_path, storage, settings)
     logger.info("Found %d missing URLs from CSV", len(missing))
@@ -230,12 +156,16 @@ def main() -> None:
     logger.info("Total targets to scrape: %d", len(targets))
 
     # Scrape using Firecrawl direct (better anti-bot)
-    api_key = settings.firecrawl_api_key
-    if not api_key:
+    if not settings.firecrawl_api_key.get_secret_value():
         logger.error("FIRECRAWL_API_KEY not set")
         sys.exit(1)
+    firecrawl = FirecrawlClient(settings)
 
-    uploaded = 0
+    store = PolicyStore(storage, settings)
+    store.load()
+    company_ids = {c.name.lower(): c.id for c in store.list_companies()}
+
+    saving = PipelineResult()
     failed = 0
     rejected = 0
 
@@ -244,9 +174,15 @@ def main() -> None:
         company = target["company"]
         policy_type = target.get("policy_type", "general")
 
+        company_id = company_ids.get(company.lower())
+        if company_id is None:
+            logger.warning("Unknown company %s, run ingest for %s", company, url)
+            failed += 1
+            continue
+
         logger.info("[%d/%d] Scraping %s", i, len(targets), url)
 
-        raw = scrape_with_firecrawl_direct(url, api_key)
+        raw = scrape_with_firecrawl_direct(url, firecrawl)
         if not raw:
             logger.warning("Empty content for %s", url)
             failed += 1
@@ -263,17 +199,16 @@ def main() -> None:
             rejected += 1
             continue
 
-        # Upload
-        if build_and_upload(
-            url, cleaned, company, policy_type, storage, settings
-        ):
-            uploaded += 1
-        else:
-            failed += 1
+        # Save like the pipeline does: a text that is replaced goes to the archive
+        task = ScrapingTask(company_id, company, "", url, policy_type)
+        doc = build_policy_document(
+            task, cleaned, effective_date=extract_effective_date(raw)
+        )
+        save_policy(doc, settings, storage, store, saving)
 
     logger.info(
-        "Done. Uploaded: %d, Rejected: %d, Failed: %d (out of %d)",
-        uploaded, rejected, failed, len(targets),
+        "Done. Saved: %s. Rejected: %d, Failed: %d (out of %d)",
+        saving.summary(), rejected, failed, len(targets),
     )
 
 

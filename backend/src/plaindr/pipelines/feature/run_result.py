@@ -69,6 +69,13 @@ class PipelineResult:
                 f"{self.wrong_page} of {self.tasks_total} pages showed something "
                 "other than the saved policy"
             )
+        unusable = self.scrape_failed + self.content_rejected + self.wrong_page
+        if unusable > self.tasks_total / 2:
+            return (
+                f"{unusable} of {self.tasks_total} pages gave no usable text "
+                f"({self.scrape_failed} could not be read, {self.content_rejected} "
+                f"showed no policy, {self.wrong_page} showed something else)"
+            )
         analyzed = self.diffs_computed + self.cosmetic_changes
         if analyzed and self.analyses_failed >= analyzed:
             return f"the AI analysis failed for all {self.diffs_computed} changes"
