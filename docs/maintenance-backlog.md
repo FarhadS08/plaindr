@@ -22,7 +22,7 @@ This repository is public, so unfixed security weaknesses never go in here.
 ## Messy code
 
 - `client/src/components/AudioWaveform.tsx`, `SessionTimer.tsx`, `VoiceActivityIndicator.tsx`: no page uses them any more; only their test does. Delete them if the voice screen won't need them again. Small, about 500 lines.
-- `client/src/pages/ComponentShowcase.tsx`: no route leads to this page, which is 1,437 lines of dead code. Small.
+- About 7,000 more lines that no page or server code leads to, for example `DashboardLayout.tsx`, `AskWidget.tsx`, `ChatHistory.tsx`, `Map.tsx`, half of `components/ui/` and `server/_core/map.ts`. About 15 packages in `package.json` are only there for them. Remove them in groups and let the type check and the browser journeys prove it. Medium.
 - `server/routers.ts`: 1,639 lines with every tRPC router in one file, hard to find things in. Split it into one file per router. Large.
 - `client/src/pages/History.tsx`, `client/src/components/dashboard/AnswerCard.tsx`: about 1,000 lines each, hard to change safely. Large.
 - `backend/src/plaindr/api/routers/user_policies.py`: 859 lines that mix endpoints, permission checks and storage steps. Large, and touches permission checks, so the owner has to approve it.
@@ -31,4 +31,5 @@ This repository is public, so unfixed security weaknesses never go in here.
 
 - `server/tags.test.ts`, `conversationManagement.test.ts`, `seo.test.ts`: they test copies of the code or fixed values, so they can't notice a fault. Test the real code instead. Small.
 - `backend/src/plaindr/models/diff.py`, `policy.py`: `datetime.utcnow` is deprecated and causes most of the test warnings. Its replacement adds a time zone, so check every comparison and saved date first. Small.
-- `package.json`: many minor updates are waiting (Radix UI, Anthropic SDK). Update them in small groups. Medium.
+- `package.json`: many minor updates are waiting (Radix UI, Anthropic SDK). Update them in small groups, and compare the size of the home page: the newest `supabase-js` adds 15 kB. Medium.
+- `vitest` 2 and `@tailwindcss/vite`: known weaknesses in tools that only run while developing and testing. Needs vitest 4 and a newer Tailwind. Medium.
