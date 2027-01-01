@@ -261,12 +261,125 @@ select test.check('accept_invite looks for tables in its own schema first',
   (select proconfig from pg_proc where proname = 'accept_invite')
     = array['search_path=public, pg_temp']);
 
--- For run.sh: waits until the named session waits for a lock.
+-- ── invites to the address of somebody who is removed ───────
+create function test.join(x text, r text) returns void language sql as
+  $$ insert into organization_members (organization_id, user_id, role) values
+     ('10000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-0000000000' || x, r)
+     on conflict (organization_id, user_id) do update set role = excluded.role $$;
+create function test.invite(org text, c text, address text, r text) returns void language sql as
+  $$ insert into org_invites (organization_id, code, email, role, invited_by)
+     values (('10000000-0000-0000-0000-00000000000' || org)::uuid, c, address, r, 'a1') $$;
+create function test.leaves(x text, remover text) returns text language sql as
+  $$ select test.as_user(('00000000-0000-0000-0000-0000000000' || remover)::uuid, format(
+     'delete from organization_members where organization_id = ''10000000-0000-0000-0000-000000000000'' and user_id = %L',
+     '00000000-0000-0000-0000-0000000000' || x)) $$;
+
+select test.join('d1', 'member'), test.join('e2', 'admin'), test.join('f2', 'member');
+select test.invite('0', 'd-admin',  'D1@Example.com', 'admin'),
+       test.invite('0', 'd-member', 'd1@example.com', 'member'),
+       test.invite('2', 'd-two',    'd1@example.com', 'member'),
+       test.invite('0', 'e-member', 'e2@example.com', 'member'),
+       test.invite('0', 'f-member', 'f2@example.com', 'member');
+select test.check('an admin removes a member with open invites to their address',
+  test.leaves('d1', 'e2') = '1');
+select test.check('the removed member can''t use an admin invite to their address',
+  test.accept('00000000-0000-0000-0000-0000000000d1', 'd-admin') = 'P0002');
+select test.check('the removed member can''t use a member invite to their address',
+  test.accept('00000000-0000-0000-0000-0000000000d1', 'd-member') = 'P0002');
+select test.check('invites to other people stay', test.open('e-member') and test.open('f-member'));
+select test.check('they can still join another organization',
+  test.accept('00000000-0000-0000-0000-0000000000d1', 'd-two')
+    = '10000000-0000-0000-0000-000000000002 member');
+select test.check('the owner removes an admin', test.leaves('e2', 'a1') = '1');
+select test.check('the removed admin can''t use an invite to their address',
+  test.accept('00000000-0000-0000-0000-0000000000e2', 'e-member') = 'P0002');
+select test.check('whoever left on their own can use an invite to their address',
+  test.leaves('f2', 'f2') = '1'
+  and test.accept('00000000-0000-0000-0000-0000000000f2', 'f-member')
+    = '10000000-0000-0000-0000-000000000000 member');
+select test.invite('0', 'd-again', 'd1@example.com', 'member');
+select test.check('a new invite after the removal works',
+  test.accept('00000000-0000-0000-0000-0000000000d1', 'd-again')
+    = '10000000-0000-0000-0000-000000000000 member');
+select test.join('f3', 'member'), test.invite('0', 'e1-member', 'e1@example.com', 'member');
+select test.check('removing an account without an address works',
+  test.leaves('f3', 'a1') = '1');
+select test.check('no other invite goes with it', test.open('e1-member'));
+
+-- ── who creates invites ─────────────────────────────────────
+create function test.creates(who uuid, org text, c text) returns text language sql as
+  $$ select test.as_user(who, format(
+     'insert into org_invites (organization_id, code, role, invited_by) values (%L, %L, ''member'', ''x'') returning id',
+     '10000000-0000-0000-0000-00000000000' || org, c)) $$;
+select test.check('the owner creates an invite',
+  test.creates('00000000-0000-0000-0000-0000000000a1', '0', 'by-a') = '1');
+select test.check('an admin creates an invite',
+  test.creates('00000000-0000-0000-0000-0000000000f1', '0', 'by-f') = '1');
+select test.check('a member can''t create an invite',
+  test.creates('00000000-0000-0000-0000-0000000000d1', '0', 'by-d') = '42501');
+select test.check('an admin of another organization can''t create an invite',
+  test.creates('00000000-0000-0000-0000-0000000000f1', '2', 'by-f2') = '42501');
+select test.check('not signed in: create an invite',
+  test.creates(null, '0', 'by-nobody') = '42501');
+
+select test.check('somebody has very many organizations',
+  test.as_user('00000000-0000-0000-0000-0000000000a1',
+    'select create_organization(''Many'', ''many-'' || n) from generate_series(1, 21) n') = '21');
+select test.check('one request can''t invite to all of them',
+  test.as_user('00000000-0000-0000-0000-0000000000a1',
+    'insert into org_invites (organization_id, code, role, invited_by)
+     select id, ''many-'' || id, ''member'', ''x'' from organizations where slug like ''many-%''') = '54000');
+
+-- ── who joins directly ──────────────────────────────────────
+create function test.joins_directly(x text, who_adds text) returns text language sql as
+  $$ select test.as_user(('00000000-0000-0000-0000-0000000000' || who_adds)::uuid, format(
+     'insert into organization_members (organization_id, user_id, role) values
+      (''10000000-0000-0000-0000-000000000000'', %L, ''member'') on conflict do nothing',
+     '00000000-0000-0000-0000-0000000000' || x)) $$;
+create function test.becomes_member(x text) returns text language sql as
+  $$ select test.as_user('00000000-0000-0000-0000-0000000000a1', format(
+     'update organization_members set role = ''member'' where organization_id = ''10000000-0000-0000-0000-000000000000'' and user_id = %L',
+     '00000000-0000-0000-0000-0000000000' || x)) $$;
+select test.check('nobody adds themselves', test.joins_directly('f1', 'f1') = '42501'
+  and test.joins_directly('f3', 'f3') = '42501');
+select test.check('the owner adds somebody else', test.joins_directly('f3', 'a1') = '1');
+select test.check('anybody signed in creates an organization',
+  test.as_user('00000000-0000-0000-0000-0000000000f3',
+    'select create_organization(''Three'', ''three'')') = '1');
+select test.check('they own it', (select m.role = 'owner'
+  from organization_members m join organizations o on o.id = m.organization_id
+  where o.slug = 'three' and m.user_id = '00000000-0000-0000-0000-0000000000f3'));
+
+-- ── admins who are demoted or removed ───────────────────────
+insert into auth.users values ('00000000-0000-0000-0000-0000000000e3', 'E3@Example.com');
+select test.join('e3', 'admin'),
+       test.invite('0', 'x-link', null, 'member'),
+       test.invite('0', 'x-admin', 'x@example.com', 'admin'),
+       test.invite('0', 'x-member', 'x@example.com', 'member'),
+       test.invite('0', 'e3-member', 'e3@example.com', 'member');
+select test.check('the owner demotes an admin', test.becomes_member('e3') = '1');
+select test.check('links and admin invites go then',
+  not exists (select 1 from org_invites where code in ('x-link', 'x-admin')));
+select test.check('invites for ordinary members stay then',
+  test.open('x-member') and test.open('e3-member'));
+select test.join('e3', 'admin'), test.invite('0', 'y-admin', 'x@example.com', 'admin');
+select test.check('the owner removes an admin whose address has capitals',
+  test.leaves('e3', 'a1') = '1');
+select test.check('admin invites and those to their address go then',
+  not exists (select 1 from org_invites where code in ('y-admin', 'e3-member')));
+select test.check('the functions look for tables in their own schema first',
+  (select count(*) = 3 from pg_proc
+   where proname in ('_drop_admin_invites', '_invite_needs_admin', '_no_self_join')
+     and proconfig = array['search_path=public, pg_temp']));
+
+-- For run.sh: waits until the named session waits for a lock or has finished.
+create table test.done (yes boolean);
 create procedure test.wait_for(session text) language plpgsql as $$
 begin
   for i in 1..100 loop
     perform pg_stat_clear_snapshot();
-    exit when exists (select 1 from pg_stat_activity
+    exit when exists (select 1 from test.done)
+      or exists (select 1 from pg_stat_activity
       where application_name = session and wait_event_type = 'Lock');
     perform pg_sleep(0.1);
   end loop;
