@@ -412,6 +412,7 @@ _KNOWN = {
     "Copy.ai": "https://copy.ai/",
     "DeepSeek": "https://deepseek.com/",
     "ElevenLabs": "https://elevenlabs.io/",
+    "GitHub Copilot": "https://github.com/features/copilot",
     "Google Gemini": "https://gemini.google.com/",
     "Google Workspace AI": "https://workspace.google.com/",
     "Grammarly": "https://grammarly.com/",
@@ -419,9 +420,11 @@ _KNOWN = {
     "Jasper": "https://jasper.ai/",
     "LINER (GetLiner)": "https://getliner.com/",
     "Mem.ai": "https://get.mem.ai/",
+    "Microsoft Copilot": "https://copilot.microsoft.com/",
     "Midjourney": "https://midjourney.com/",
     "Miro AI": "",
     "NotebookLM": "https://notebooklm.google.com/",
+    "OpusClip": "https://www.opus.pro/",
     "Otter.ai": "https://otter.ai/",
     "Perplexity AI": "https://perplexity.ai/",
     "Quizlet": "https://www.quizlet.com/",
@@ -432,15 +435,26 @@ _KNOWN = {
 }
 _ALIASES = {
     "ChatGPT": ["OpenAI", "GPT"],
+    "GitHub Copilot": ["GitHub"],
     "Google Gemini": ["Google", "Gemini", "Bard"],
     "Imagine by Meta": ["Meta", "Meta AI"],
+    "Microsoft Copilot": ["Microsoft", "Copilot", "MS Copilot"],
     "Together AI": ["Together"],
 }
 
 
 class TestCompaniesInAQuestion:
     @pytest.fixture
-    def named(self, mock_storage: MagicMock, mock_settings: MagicMock) -> PolicyStore:
+    def aliases(self) -> dict[str, list[str]]:
+        return _ALIASES
+
+    @pytest.fixture
+    def named(
+        self,
+        mock_storage: MagicMock,
+        mock_settings: MagicMock,
+        aliases: dict[str, list[str]],
+    ) -> PolicyStore:
         """A store with one privacy policy for each company above."""
         ids = {name: UUID(int=i) for i, name in enumerate(_KNOWN, 1)}
         mock_storage.download_text.side_effect = None
@@ -451,7 +465,7 @@ class TestCompaniesInAQuestion:
                     "name": name,
                     "category": "ai",
                     "main_url": url or None,
-                    "aliases": _ALIASES.get(name, []),
+                    "aliases": aliases.get(name, []),
                 }
                 for name, url in _KNOWN.items()
             ]
@@ -594,6 +608,28 @@ class TestCompaniesInAQuestion:
     ) -> None:
         question = "Do Claude and ChatGPT share data together and with whom?"
         assert self._companies(named, question) == {"Claude", "ChatGPT"}
+
+    @pytest.mark.parametrize("aliases", [_ALIASES, {}], ids=["aliases", "no aliases"])
+    @pytest.mark.parametrize(("question", "companies"), [
+        ("Does GitHub Copilot train on my code?", {"GitHub Copilot"}),
+        ("Does GitHub's Copilot train on my code?", {"GitHub Copilot"}),
+        ("Does Microsoft Copilot read my files?", {"Microsoft Copilot"}),
+        ("Does Copilot read my files?", {"Microsoft Copilot"}),
+        ("Compare GitHub Copilot and Microsoft Copilot",
+         {"GitHub Copilot", "Microsoft Copilot"}),
+        ("Compare GitHub Copilot with Copilot",
+         {"GitHub Copilot", "Microsoft Copilot"}),
+        ("Does Claude Opus train on my chats?", {"Claude"}),
+        ("Does Claude 4.5 Opus train on my chats?", {"Claude"}),
+        ("Who owns clips made with OpusClip?", {"OpusClip"}),
+        ("Who owns clips made with Opus Clip?", {"OpusClip"}),
+        ("What does opus.pro log?", {"OpusClip"}),
+        ("Compare Claude Opus and Opus Clip", {"Claude", "OpusClip"}),
+    ])
+    def test_a_shared_word_does_not_add_another_company(
+        self, named: PolicyStore, question: str, companies: set[str],
+    ) -> None:
+        assert self._companies(named, question) == companies
 
     @pytest.mark.parametrize(("question", "company"), [
         ("Does chatgtp train on my chats?", "ChatGPT"),

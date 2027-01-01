@@ -122,6 +122,8 @@ _EVERYDAY_NAMES: frozenset[str] = frozenset({
     "beautiful", "box", "character", "consensus", "copy", "get", "imagine",
     "remove", "together", "workspace", "you",
 })
+# A product of another company has this name: "Claude Opus" isn't OpusClip.
+_SHARED_NAMES: frozenset[str] = frozenset({"opus"})
 # These also follow "and" in ordinary sentences: "open Claude and copy my text".
 _EVERYDAY_VERBS: frozenset[str] = frozenset({"copy", "get", "imagine", "remove", "you"})
 
@@ -656,8 +658,13 @@ class PolicyStore:
         # Companies whose everyday name could be in the question.
         everyday: dict[UUID, str] = {}
 
-        # Layer 1: exact word-boundary match on canonical name or alias
-        for alias, cid in self._company_aliases.items():
+        # Layer 1: exact word-boundary match on canonical name or alias.
+        # Longest first, and what was matched is cut out, so that the
+        # "Copilot" in "GitHub Copilot" isn't Microsoft's as well.
+        q_rest = re.sub(r"['’]s\b", "", q_lower)
+        for alias, cid in sorted(
+            self._company_aliases.items(), key=lambda item: -len(item[0])
+        ):
             company = self._companies_by_id.get(cid)
             if company is None:
                 continue
@@ -665,7 +672,9 @@ class PolicyStore:
                 matches = self._written_as_name(question, alias)
                 everyday[cid] = alias
             else:
-                matches = self._word_boundary_match(q_lower, alias)
+                matches = self._word_boundary_match(q_rest, alias)
+                if matches:
+                    q_rest = self._cut_out(q_rest, alias)
             if matches:
                 found[cid] = company
                 names.append(alias)
@@ -695,9 +704,15 @@ class PolicyStore:
                     or self._written_as_name(question, label)
                 )
                 everyday[company.id] = label
+            elif label in _SHARED_NAMES:
+                # "opus.pro", or "Opus Clip" for OpusClip
+                spaced = company.name.lower().replace(label, f"{label} ", 1)
+                matches = self._word_boundary_match(
+                    q_lower, host
+                ) or self._word_boundary_match(q_lower, spaced)
             else:
                 matches = len(label) >= 3 and self._word_boundary_match(
-                    q_lower, label
+                    q_rest, label
                 )
             if matches:
                 found[company.id] = company
@@ -719,6 +734,11 @@ class PolicyStore:
             return [fuzzy]
 
         return []
+
+    @staticmethod
+    def _cut_out(text: str, name: str) -> str:
+        """Remove a name, without joining the words around it to a new one."""
+        return re.sub(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", "\n", text)
 
     @staticmethod
     def _word_boundary_match(haystack_lower: str, needle: str) -> bool:
