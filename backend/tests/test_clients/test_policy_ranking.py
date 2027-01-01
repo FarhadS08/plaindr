@@ -124,5 +124,18 @@ def test_old_versions_are_not_held_back_when_asked_for(question: str) -> None:
     assert any("archive" in url for url in _ranked(question, _GOOGLE)[:4])
 
 
+_MICROSOFT = {
+    "https://www.microsoft.com/en-gb/privacy/privacystatement": "privacy",
+    "https://www.microsoft.com/en-us/legal/terms-of-use": "tos",
+    "https://www.microsoft.com/en-us/security": "security",
+}
+
+
+def test_a_main_page_is_recognised_without_hyphens() -> None:
+    """In a comparison of four, only the first two of each company are read."""
+    question = "Do Claude, ChatGPT, Google Gemini and Microsoft Copilot sell my data?"
+    assert _ranked(question, _MICROSOFT)[0].endswith("privacystatement")
+
+
 def test_nothing_is_lost() -> None:
     assert sorted(_ranked("Anything?", _GOOGLE)) == sorted(_GOOGLE)

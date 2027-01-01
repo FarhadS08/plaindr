@@ -37,7 +37,7 @@ _MAIN_PAGE_BONUS = 1.5
 # An address made of nothing else is a main document: "/legal/consumer-terms".
 _MAIN_PAGE_WORDS = re.compile(
     r"(?:(?:privacy|polic(?:y|ies)|terms|of|use|services?|conditions|security"
-    r"|statement|notice|tos|consumer|row|general|en)(?:[-_]|$))+"
+    r"|statement|notice|tos|consumer|row|general|en)[-_]?)+"
 )
 
 # Words that don't tell one document from another.
