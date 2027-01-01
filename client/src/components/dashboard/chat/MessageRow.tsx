@@ -95,10 +95,16 @@ export function MessageRow({
           citationCtx={citationCtx}
           onFollowUpPick={onFollowUpPick}
         />
-      ) : (
+      ) : isStreaming ? (
         <div className="inline-flex items-center gap-2 text-[12px] font-mono text-muted-foreground uppercase tracking-[0.08em]">
           <Loader2 className="h-3 w-3 animate-spin" /> Thinking
         </div>
+      ) : (
+        // Interrupted, or still being written in another window.
+        <p className="text-[12px] text-muted-foreground">
+          There is no answer here yet. If it was interrupted, ask the question
+          again.
+        </p>
       )}
     </motion.div>
   );

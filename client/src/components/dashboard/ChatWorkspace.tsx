@@ -7,9 +7,11 @@ import {
   useState,
 } from "react";
 import { AnimatePresence } from "framer-motion";
+import { TRPCClientError } from "@trpc/client";
 import { toast } from "sonner";
 import { useActiveOrgId } from "@/_core/hooks/useActiveOrg";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAuth } from "@/contexts/ClerkContext";
 import { useAnswers } from "@/hooks/useAnswers";
 import { useVoiceAgent } from "@/hooks/useVoiceAgent";
 import { trpc } from "@/lib/trpc";
@@ -21,6 +23,7 @@ import { EmptyState } from "./chat/EmptyState";
 import { MessageRow } from "./chat/MessageRow";
 import { latestExchange, latestSources, withDraft } from "./chat/messages";
 import { QuestionForm } from "./chat/QuestionForm";
+import { ReadOnlyNote } from "./chat/ReadOnlyNote";
 import { SidePanel } from "./chat/SidePanel";
 import { SourcesRail } from "./chat/SourcesRail";
 import type { AskMode, Message } from "./chat/types";
@@ -49,9 +52,13 @@ const SOURCES_FIT = "(min-width: 80rem)";
  * Questions are typed or spoken. Both go through `useAnswers`, so a spoken
  * one is saved and answered in writing just like a typed one, while the
  * voice agent gives a short answer aloud.
+ *
+ * An organization shares its conversations for reading. Only the person who
+ * started one can ask in it or delete it.
  */
 export function ChatWorkspace() {
   const utils = trpc.useUtils();
+  const userId = useAuth().user?.id;
   const organizationId = useActiveOrgId();
   const { data: conversations, isLoading: isLoadingConversations } =
     trpc.conversations.list.useQuery({ organization_id: organizationId });
@@ -69,6 +76,11 @@ export function ChatWorkspace() {
     { id: activeId ?? "" },
     { enabled: !!activeId }
   );
+  const activeOwnerId = (
+    conversations?.find(c => c.id === activeId) ??
+    conversation.data?.conversation
+  )?.user_id;
+  const isReadOnly = !!activeOwnerId && activeOwnerId !== userId;
   const citations = useCitations();
   const answers = useAnswers({
     conversationId: activeId,
@@ -93,6 +105,11 @@ export function ChatWorkspace() {
     ),
     onLookup: answers.ask,
   });
+  // The microphone is only on while its control is on the screen.
+  const canTalk = mode === "voice" && !isReadOnly;
+  useEffect(() => {
+    if (!canTalk) voice.stopSession();
+  }, [canTalk, voice.stopSession]);
 
   /* ───── choosing a conversation ───── */
 
@@ -120,14 +137,16 @@ export function ChatWorkspace() {
     openConversation(null);
   }, [organizationId, answers.reset, openConversation]);
 
-  // Start with the newest conversation, once per organization. After that,
-  // the user's choice counts, including the empty one from "New chat".
+  // Start with the user's newest conversation, once per organization. After
+  // that, their choice counts, including the empty one from "New chat".
   const openedForRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!conversations || openedForRef.current === organizationId) return;
+    if (!conversations || !userId || openedForRef.current === organizationId)
+      return;
     openedForRef.current = organizationId;
-    setActiveId(current => current ?? conversations[0]?.id ?? null);
-  }, [conversations, organizationId]);
+    const newest = conversations.find(c => c.user_id === userId);
+    setActiveId(current => current ?? newest?.id ?? null);
+  }, [conversations, organizationId, userId]);
 
   async function removeConversation({
     id,
@@ -139,7 +158,9 @@ export function ChatWorkspace() {
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
     try {
       if (id === activeId) answers.reset();
-      await deleteConversation.mutateAsync({ id });
+      await deleteConversation.mutateAsync({ id }).catch(error => {
+        if (!isNotFound(error)) throw error; // else it was gone already
+      });
       answers.dropWaiting(id);
       if (id === activeId) openConversation(null);
       await utils.conversations.list.invalidate();
@@ -152,18 +173,22 @@ export function ChatWorkspace() {
   /* ───── asking ───── */
 
   async function submit() {
-    if (!question.trim()) return;
+    if (!question.trim() || isReadOnly) return;
     setQuestion("");
     const accepted = await answers.ask(question);
     if (!accepted) setQuestion(current => current || question);
   }
 
   /** Put a suggested question into the text field. The user sends it. */
-  const suggest = useCallback((prompt: string) => {
-    setMode("text");
-    setQuestion(prompt);
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  }, []);
+  const suggest = useCallback(
+    (prompt: string) => {
+      if (isReadOnly) newChat();
+      setMode("text");
+      setQuestion(prompt);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [isReadOnly, newChat]
+  );
 
   // Questions from the command palette.
   useHandedOverQuestion(suggest);
@@ -232,6 +257,7 @@ export function ChatWorkspace() {
 
   const historyProps = {
     conversations,
+    userId,
     isLoading: isLoadingConversations,
     activeId,
     onNew: newChat,
@@ -308,7 +334,9 @@ export function ChatWorkspace() {
         </div>
 
         {/* On the empty screen, the large orb is the voice control. */}
-        {mode === "text" ? (
+        {isReadOnly ? (
+          <ReadOnlyNote onNew={newChat} />
+        ) : mode === "text" ? (
           <QuestionForm
             value={question}
             onChange={setQuestion}
@@ -354,4 +382,8 @@ export function ChatWorkspace() {
       </SidePanel>
     </div>
   );
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof TRPCClientError && error.data?.code === "NOT_FOUND";
 }
