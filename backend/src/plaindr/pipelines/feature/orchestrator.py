@@ -110,7 +110,6 @@ def run_full_pipeline(
         result.tasks_total = len(new_tasks)
 
         # 5. Scrape and save the rest
-        existing_ids = store.get_all_content_hashes()
         for scraped in scrape_batch(scraper, new_tasks, agent=agent):
             page = _accept(scraped, scraper, agent, result)
             if page is None:
@@ -118,7 +117,8 @@ def run_full_pipeline(
             doc = build_policy_document(
                 scraped.task, page.text, effective_date=page.effective_date
             )
-            if is_duplicate(doc, existing_ids):
+            # Asked each time: one page can have two addresses in the same run
+            if is_duplicate(doc, store.get_all_content_hashes()):
                 result.policies_duplicate += 1
             else:
                 save_policy(doc, settings, storage, store, result)

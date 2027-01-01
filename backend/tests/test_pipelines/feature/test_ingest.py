@@ -155,3 +155,13 @@ def test_used_up_credits_still_end_the_run(storage, ingest) -> None:
     )
     assert asked == [PRIVACY, TERMS]
     assert (result.out_of_credits, result.policies_new) == (True, 1)
+
+
+def test_one_page_under_two_addresses_is_saved_once(storage, ingest) -> None:
+    result = ingest(
+        "Acme,coding,https://acme.com,https://acme.com/legal,https://www.acme.com/legal/",
+        read=lambda _url: _text(PRIVACY),
+    )
+
+    assert (result.policies_new, result.policies_duplicate) == (1, 1)
+    assert len(storage.download_all_policies()) == 1
