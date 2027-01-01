@@ -921,7 +921,9 @@ function CitationPill({
       ? "h-4 w-4 justify-center text-muted-foreground hover:text-primary"
       : "px-1.5 py-0 text-primary hover:text-primary mx-0.5",
   );
-  const title = `${src.company_name || ""} — ${hostFromUrl(src.source_url)}`;
+  const title = [src.company_name, hostFromUrl(src.source_url)]
+    .filter(Boolean)
+    .join(" — ");
   const label = compact ? index : `[${index}]`;
 
   // When we're inside the workspace, clicking scrolls the right-rail

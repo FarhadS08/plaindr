@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from plaindr.clients.policy_store import PolicyStore
 from plaindr.models.policy import PolicyDocument
 
 # "canonical" = from the curated corpus, "user_submission" = submitted by the
@@ -62,11 +63,12 @@ def source_kind(doc: AnyDoc) -> SourceKind:
     return doc.source_kind if isinstance(doc, RetrievalDoc) else "canonical"
 
 
-def to_sources(policies: list[AnyDoc]) -> list[RetrievalResult]:
+def to_sources(policies: list[AnyDoc], store: PolicyStore) -> list[RetrievalResult]:
     """List the documents behind an answer.
 
     Keeps the full content so that the evaluation script and the website can
-    check claims against the actual text.
+    check claims against the actual text. A user's own document has no company,
+    and the website shows its host instead.
     """
     return [
         RetrievalResult(
@@ -74,7 +76,11 @@ def to_sources(policies: list[AnyDoc]) -> list[RetrievalResult]:
             source_url=str(policy.source_url),
             section_heading=policy.title,
             policy_summary=policy.summary or "",
-            company_name=policy.title.split()[0] if policy.title else "",
+            company_name=(
+                store.get_company_name(policy.author_id) or ""
+                if isinstance(policy, PolicyDocument)
+                else ""
+            ),
             source_kind=source_kind(policy),
         )
         for policy in policies

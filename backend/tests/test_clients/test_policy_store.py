@@ -10,6 +10,7 @@ import yaml
 
 from plaindr.clients.policy_store import PolicyStore
 from plaindr.models.company import CompanyDocument
+from plaindr.models.policy import PolicyDocument
 from plaindr.utils.hashing import md5_hash
 
 # ── Test data ───────────────────────────────────────────
@@ -346,8 +347,6 @@ class TestSelectPolicies:
         other. This caused the Claude/ChatGPT comparison to return
         only ChatGPT sources and miss Anthropic entirely.
         """
-        from plaindr.models.policy import PolicyDocument
-
         def _mk(company_id: UUID, idx: int, ptype: str) -> PolicyDocument:
             content = ("x" * 200) + f" policy {idx}"
             return PolicyDocument(
@@ -374,26 +373,63 @@ class TestSelectPolicies:
 
 
 class TestPolicyTypeInAQuestion:
-    @pytest.mark.parametrize(("question", "types"), [
-        ("What does Acme Corp do with my photos?", {"privacy", "tos"}),
-        ("What do Acme Corp's ToS say?", {"tos"}),
-        ("Who owns my photos under the TOS of Acme Corp?", {"tos"}),
-        ("Which services does Acme Corp offer?", {"tos"}),
-    ])
-    def test_photos_are_not_terms_of_service(
-        self, mock_storage: MagicMock, mock_settings: MagicMock,
-        question: str, types: set[str],
-    ) -> None:
+    @pytest.fixture
+    def acme(self, mock_storage: MagicMock, mock_settings: MagicMock) -> PolicyStore:
+        """Acme Corp with one policy of each type."""
         mock_storage.download_all_policies.return_value = {
             f"{kind}.md": _build_policy_md(
                 f"https://acme.example.com/{kind}", "Acme Corp", COMPANY_A_ID,
                 kind, f"{_CONTENT_A} {kind}",
             )
-            for kind in ("privacy", "tos")
+            for kind in ("privacy", "tos", "security")
         }
         store = PolicyStore(mock_storage, mock_settings)
         store.load()
-        assert {p.policy_type for p in store.select_policies(question)} == types
+        return store
+
+    @pytest.mark.parametrize(("question", "first"), [
+        ("What does Acme Corp do with my photos?", "privacy"),
+        ("What do Acme Corp's ToS say?", "tos"),
+        ("Who owns my photos under the TOS of Acme Corp?", "tos"),
+        ("Which services does Acme Corp offer?", "tos"),
+        ("Is my data encrypted at Acme Corp?", "security"),
+        ("What happens after a data breach at Acme Corp?", "security"),
+        ("Do the terms of Acme Corp let them train on my data?", "tos"),
+    ])
+    def test_the_type_decides_the_order_but_hides_nothing(
+        self, acme: PolicyStore, question: str, first: str,
+    ) -> None:
+        """"data" used to leave only the privacy policy to answer from."""
+        types = [p.policy_type for p in acme.select_policies(question)]
+        assert types[0] == first
+        assert set(types) == {"privacy", "tos", "security"}
+
+    def test_a_chosen_type_is_strict(self, acme: PolicyStore) -> None:
+        found = acme.select_policies(
+            "Is my data encrypted at Acme Corp?", policy_type_filter="tos"
+        )
+        assert [p.policy_type for p in found] == ["tos"]
+
+
+class TestMorePoliciesThanFit:
+    def test_each_company_brings_its_best_ones(self, store: PolicyStore) -> None:
+        """The answer reads eight documents, so both sides need the right four."""
+        for company_id in (COMPANY_A_ID, COMPANY_B_ID):
+            for topic in [f"a-topic-{i}" for i in range(20)] + ["z-cookies"]:
+                url = f"https://example.com/{company_id}/{topic}"
+                store.register_policy(
+                    PolicyDocument(
+                        id=md5_hash(url),
+                        author_id=company_id,
+                        title="Policy",
+                        policy_type="privacy",
+                        source_url=url,
+                        content="x" * 60,
+                    )
+                )
+        found = store.select_policies("How do Acme Corp and Globex use cookies?")
+        assert [p.author_id for p in found[:8]].count(COMPANY_A_ID) == 4
+        assert all("z-cookies" in str(p.source_url) for p in found[:2])
 
 
 # ── Recognising companies in a question ────────────────
@@ -403,6 +439,7 @@ class TestPolicyTypeInAQuestion:
 # a common word looks similar.
 _KNOWN = {
     "Adobe Express": "",
+    "Anthropic (platform)": "https://www.anthropic.com/",
     "Box AI": "https://www.box.com/ai",
     "Canva": "https://canva.com/",
     "Character.AI": "https://character.ai/",
@@ -412,6 +449,7 @@ _KNOWN = {
     "Copy.ai": "https://copy.ai/",
     "DeepSeek": "https://deepseek.com/",
     "ElevenLabs": "https://elevenlabs.io/",
+    "GitHub Copilot": "https://github.com/features/copilot",
     "Google Gemini": "https://gemini.google.com/",
     "Google Workspace AI": "https://workspace.google.com/",
     "Grammarly": "https://grammarly.com/",
@@ -419,9 +457,11 @@ _KNOWN = {
     "Jasper": "https://jasper.ai/",
     "LINER (GetLiner)": "https://getliner.com/",
     "Mem.ai": "https://get.mem.ai/",
+    "Microsoft Copilot": "https://copilot.microsoft.com/",
     "Midjourney": "https://midjourney.com/",
     "Miro AI": "",
     "NotebookLM": "https://notebooklm.google.com/",
+    "OpusClip": "https://www.opus.pro/",
     "Otter.ai": "https://otter.ai/",
     "Perplexity AI": "https://perplexity.ai/",
     "Quizlet": "https://www.quizlet.com/",
@@ -431,16 +471,28 @@ _KNOWN = {
     "You.com": "https://you.com/",
 }
 _ALIASES = {
+    "Claude": ["Anthropic"],
     "ChatGPT": ["OpenAI", "GPT"],
+    "GitHub Copilot": ["GitHub"],
     "Google Gemini": ["Google", "Gemini", "Bard"],
     "Imagine by Meta": ["Meta", "Meta AI"],
+    "Microsoft Copilot": ["Microsoft", "Copilot", "MS Copilot"],
     "Together AI": ["Together"],
 }
 
 
 class TestCompaniesInAQuestion:
     @pytest.fixture
-    def named(self, mock_storage: MagicMock, mock_settings: MagicMock) -> PolicyStore:
+    def aliases(self) -> dict[str, list[str]]:
+        return _ALIASES
+
+    @pytest.fixture
+    def named(
+        self,
+        mock_storage: MagicMock,
+        mock_settings: MagicMock,
+        aliases: dict[str, list[str]],
+    ) -> PolicyStore:
         """A store with one privacy policy for each company above."""
         ids = {name: UUID(int=i) for i, name in enumerate(_KNOWN, 1)}
         mock_storage.download_text.side_effect = None
@@ -451,7 +503,7 @@ class TestCompaniesInAQuestion:
                     "name": name,
                     "category": "ai",
                     "main_url": url or None,
-                    "aliases": _ALIASES.get(name, []),
+                    "aliases": aliases.get(name, []),
                 }
                 for name, url in _KNOWN.items()
             ]
@@ -572,6 +624,7 @@ class TestCompaniesInAQuestion:
         "Which is stricter, copy or jasper?",
         "Compare box, canva and claude",
         "Who writes better: ChatGPT vs copy editors?",
+        "Compare Opus and Canva",
     ])
     def test_an_unclear_comparison_is_left_to_the_planner(
         self, named: PolicyStore, question: str,
@@ -594,6 +647,41 @@ class TestCompaniesInAQuestion:
     ) -> None:
         question = "Do Claude and ChatGPT share data together and with whom?"
         assert self._companies(named, question) == {"Claude", "ChatGPT"}
+
+    @pytest.mark.parametrize("aliases", [_ALIASES, {}], ids=["aliases", "no aliases"])
+    @pytest.mark.parametrize(("question", "companies"), [
+        ("Does GitHub Copilot train on my code?", {"GitHub Copilot"}),
+        ("Does GitHub's Copilot train on my code?", {"GitHub Copilot"}),
+        ("Does Microsoft Copilot read my files?", {"Microsoft Copilot"}),
+        ("Does Copilot read my files?", {"Microsoft Copilot"}),
+        ("Compare GitHub Copilot and Microsoft Copilot",
+         {"GitHub Copilot", "Microsoft Copilot"}),
+        ("Compare GitHub Copilot with Copilot",
+         {"GitHub Copilot", "Microsoft Copilot"}),
+        ("Compare Microsoft and GitHub Copilot",
+         {"GitHub Copilot", "Microsoft Copilot"}),
+        ("Does Claude Opus train on my chats?", {"Claude"}),
+        ("Does Claude 4.5 Opus train on my chats?", {"Claude"}),
+        ("Who owns clips made with OpusClip?", {"OpusClip"}),
+        ("Who owns clips made with Opus Clip?", {"OpusClip"}),
+        ("What does opus.pro log?", {"OpusClip"}),
+        ("Compare Claude Opus and Opus Clip", {"Claude", "OpusClip"}),
+        ("Compare Claude Opus and ChatGPT", {"Claude", "ChatGPT"}),
+    ])
+    def test_a_shared_word_does_not_add_another_company(
+        self, named: PolicyStore, question: str, companies: set[str],
+    ) -> None:
+        assert self._companies(named, question) == companies
+
+    @pytest.mark.parametrize("question", [
+        "What does Anthropic's acceptable use policy say?",
+        "What does anthropic.com log?",
+    ])
+    def test_a_name_that_two_entries_share_finds_both(
+        self, named: PolicyStore, question: str,
+    ) -> None:
+        """Anthropic's own policies are not in Claude's entry."""
+        assert self._companies(named, question) == {"Claude", "Anthropic (platform)"}
 
     @pytest.mark.parametrize(("question", "company"), [
         ("Does chatgtp train on my chats?", "ChatGPT"),
